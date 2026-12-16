@@ -23,9 +23,24 @@ A custom Android Node distribution must be built/tested separately, e.g. Node up
 4. Download the debug APK artifact after the workflow succeeds. It will explicitly warn if runtime is absent.
 A website-to-APK converter does not compile this native project.
 
-## VYORA MD compatibility
-Android has different native module ABI and OS restrictions. npm install may fail for Sharp, better-sqlite3, NAPI Canvas, FFmpeg installer and other native dependencies; no Android equivalents are bundled. Do not assume a successful APK build makes VYORA MD run. npm requires its full dependency tree and a shell-compatible Android runtime; scripts invoking a node binary by PATH, native addons or child processes may need adaptation. Test `node -v` then a simple ESM/CJS test project before attempting VYORA.
-The console is not a full PTY/terminal emulator. Stop terminates the direct child; detached grandchildren may remain. Android battery management may kill background processes; no always-on guarantee. No automatic restart, CPU/RAM process monitor or auto-backup in this first version.
+## VYORA MD compatibility (audited against the original source ZIP)
+The reference is the original **VYORA MD v3.4.0** source, not the renamed duplicate. It declares Node.js `>=22.0.0` and uses ESM. The Runner's experimental Node build targets Android ARM64; this only solves the JavaScript engine, not native npm modules.
+
+Known compatibility gates found in the original source:
+- `sharp` is a top-level import in `src/handler.js`; a missing or incompatible binary can prevent the bot from starting before any plugin is used. It is also imported by `src/lib/vyora-socket.js`.
+- `@ffmpeg-installer/ffmpeg` and `fluent-ffmpeg` are imported by `src/lib/vyora-socket.js`; the npm FFmpeg installer must not be assumed to provide an Android executable.
+- `@napi-rs/canvas` is used by multiple plugins and level/sticker features. These N-API binaries must match Android ARM64/Bionic; desktop Linux binaries are not interchangeable.
+- The bot uses `@whiskeysockets/baileys` 6.7.24 and a local `vyora` shim. Those JavaScript packages still need runtime/network smoke tests after installation.
+- Plugin loading is dynamic, so some native modules may fail only when the relevant plugin is imported or invoked.
+
+Recommended validation order:
+1. Build and test the Android ARM64 Node executable on a real ARM64 device; confirm `node -v` reports >=22.0.0.
+2. Run a tiny ESM script and a child-process/stdin smoke test before attempting npm.
+3. Attempt dependency installation and record which packages resolve Android ARM64 binaries. Do not copy Linux prebuilds into the APK.
+4. Make native-dependent features optional/lazy only where the source can safely degrade; do not silently disable core WhatsApp connection, database, or security behavior.
+5. Test bot startup, pairing, reconnect, messaging, and then native-dependent plugins individually. Keep session/database backups private.
+
+A successful Android APK compile does not mean the VYORA bot can run. Until these gates pass, this project remains a UI preview with no bundled Node/npm runtime.\n\nThe console is not a full PTY/terminal emulator. Stop terminates the direct child; detached grandchildren may remain. Android battery management may kill background processes; no always-on guarantee. No automatic restart, CPU/RAM process monitor or auto-backup in this first version.
 
 ## Smoke test (after actual device build)
 - Import a trusted ZIP containing package.json and index.js. Use `examples/smoke-test.zip`.
