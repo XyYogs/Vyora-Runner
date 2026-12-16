@@ -13,7 +13,7 @@ public final class RunnerService extends Service {
     private static final Object LOCK=new Object();
     private static final StringBuilder LOG=new StringBuilder();
     private static volatile boolean running=false, stopping=false;
-    private static volatile Process child;
+    private static volatile java.lang.Process p=child;
     private static volatile String status="Idle";
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     static boolean busy(){return running;}
@@ -68,7 +68,7 @@ public final class RunnerService extends Service {
         Os.symlink(src.getAbsolutePath(),dest.getAbsolutePath());
     }
     private void execute(String name,String op,String entry){
-        Process local=null;
+        java.lang.Process local=null;
         try{
             if(!runtimeReady(this))throw new IOException("Runtime Node Android belum dipaketkan. Build dengan runtime pack terlebih dahulu.");
             File bin=runtimeBin(),dir=ProjectFiles.safe(ProjectFiles.root(this),name==null?"":name);
@@ -99,6 +99,6 @@ public final class RunnerService extends Service {
             MAIN.post(()->{if(!running){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}});
         }
     }
-    private void stopProcess(){synchronized(LOCK){stopping=true;status="Stopping";Process p=child;if(p!=null){p.destroy();MAIN.postDelayed(()->{if(p.isAlive())p.destroyForcibly();},2500);}}}
+    private void stopProcess(){synchronized(LOCK){stopping=true;status="Stopping";java.lang.Process p=child;if(p!=null){p.destroy();MAIN.postDelayed(()->{if(p.isAlive())p.destroyForcibly();},2500);}}}
     @Override public void onDestroy(){if(running)stopProcess();super.onDestroy();}
 }
