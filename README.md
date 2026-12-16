@@ -40,7 +40,7 @@ Recommended validation order:
 4. Make native-dependent features optional/lazy only where the source can safely degrade; do not silently disable core WhatsApp connection, database, or security behavior.
 5. Test bot startup, pairing, reconnect, messaging, and then native-dependent plugins individually. Keep session/database backups private.
 
-A successful Android APK compile does not mean the VYORA bot can run. Until these gates pass, this project remains a UI preview with no bundled Node/npm runtime.The console is not a full PTY/terminal emulator. Stop terminates the direct child; detached grandchildren may remain. Android battery management may kill background processes; no always-on guarantee. No automatic restart, CPU/RAM process monitor or auto-backup in this first version.
+A successful Android APK compile does not mean the VYORA bot can run. Until these gates pass, this project remains a UI preview with no bundled Node/npm runtime.\n\nThe console is not a full PTY/terminal emulator. Stop terminates the direct child; detached grandchildren may remain. Android battery management may kill background processes; no always-on guarantee. No automatic restart, CPU/RAM process monitor or auto-backup in this first version.
 
 ## Smoke test (after actual device build)
 - Import a trusted ZIP containing package.json and index.js. Use `examples/smoke-test.zip`.
