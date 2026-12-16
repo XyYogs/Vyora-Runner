@@ -22,6 +22,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - uses: actions/setup-python@v5
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_node }}
+        with:
+          python-version: '3.13'
       - name: Optional experimental Node build
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_node }}
         run: |
