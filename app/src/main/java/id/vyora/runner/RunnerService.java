@@ -13,7 +13,7 @@ public final class RunnerService extends Service {
     private static final Object LOCK=new Object();
     private static final StringBuilder LOG=new StringBuilder();
     private static volatile boolean running=false, stopping=false;
-    private static volatile java.lang.Process p=child;
+    private static volatile java.lang.Process child;
     private static volatile String status="Idle";
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     static boolean busy(){return running;}
@@ -22,7 +22,7 @@ public final class RunnerService extends Service {
     static void append(String s){synchronized(LOCK){LOG.append(s); if(LOG.length()>160000)LOG.delete(0,LOG.length()-120000);}}
     static void clear(){synchronized(LOCK){LOG.setLength(0);}}
     static void input(String s){
-        Process p=child; if(p==null) {append("\n[Runner] Tidak ada proses aktif.\n"); return;}
+        java.lang.Process p=child; if(p==null) {append("\n[Runner] Tidak ada proses aktif.\n"); return;}
         new Thread(()->{try{OutputStream o=p.getOutputStream(); synchronized(o){o.write((s+"\n").getBytes(StandardCharsets.UTF_8));o.flush();}}catch(Exception e){append("\n[Input] "+e.getMessage()+"\n");}}).start();
     }
     static File node(Context c){return new File(c.getApplicationInfo().nativeLibraryDir,"libnode_exec.so");}
