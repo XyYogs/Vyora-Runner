@@ -129,7 +129,7 @@ public final class MainActivity extends Activity {
         LinearLayout io=row();stdin=input("Input console / pairing");styleInput(stdin);io.addView(stdin,new LinearLayout.LayoutParams(0,dp(48),3));
         button(io,"Send",()->{RunnerService.input(stdin.getText().toString());stdin.setText("");});add(consoleCard,io,-2);
         space(consoleCard,8);
-        button(consoleCard,"Stop process",this::stop);
+        LinearLayout stopRow=row();button(stopRow,"Stop process",this::stop);add(consoleCard,stopRow,-2);
         add(content,consoleCard,-2);
         outer.addView(page,new LinearLayout.LayoutParams(-1,0,1));
 
