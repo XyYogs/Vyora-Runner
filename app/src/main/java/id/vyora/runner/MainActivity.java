@@ -19,15 +19,16 @@ import java.util.*;
 
 public final class MainActivity extends Activity {
     private static final int IMPORT=100, BACKUP=101;
-    private int BG, PANEL, FG, MINT=Color.rgb(104,216,203), MUTED, STROKE, SURFACE;
+    private int BG, PANEL, FG, ACCENT, MUTED, STROKE, SURFACE;
     private boolean darkTheme=true;
     private void applyPalette(){
-        BG=darkTheme?Color.rgb(9,16,24):Color.rgb(241,247,247);
-        PANEL=darkTheme?Color.rgb(18,31,42):Color.WHITE;
-        SURFACE=darkTheme?Color.rgb(24,42,54):Color.rgb(229,240,239);
-        FG=darkTheme?Color.rgb(235,246,245):Color.rgb(22,42,45);
-        MUTED=darkTheme?Color.rgb(151,177,181):Color.rgb(100,126,128);
-        STROKE=darkTheme?Color.rgb(42,67,75):Color.rgb(208,225,222);
+        BG=darkTheme?Color.rgb(11,7,21):Color.rgb(248,244,255);
+        PANEL=darkTheme?Color.rgb(24,17,38):Color.WHITE;
+        SURFACE=darkTheme?Color.rgb(37,25,58):Color.rgb(241,232,255);
+        FG=darkTheme?Color.rgb(248,241,255):Color.rgb(42,27,62);
+        ACCENT=darkTheme?Color.rgb(196,151,255):Color.rgb(132,78,211);
+        MUTED=darkTheme?Color.rgb(184,168,204):Color.rgb(119,101,143);
+        STROKE=darkTheme?Color.rgb(62,43,89):Color.rgb(226,212,246);
     }
     android.graphics.drawable.GradientDrawable shape(int color,int stroke,int radius){
         android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
@@ -76,13 +77,13 @@ public final class MainActivity extends Activity {
         outer.setPadding(dp(18),dp(12),dp(18),dp(12));setContentView(outer);
 
         LinearLayout brand=row();brand.setGravity(Gravity.CENTER_VERTICAL);
-        TextView mark=text("V",29,MINT);mark.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        TextView mark=text("V",29,ACCENT);mark.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         mark.setGravity(Gravity.CENTER);mark.setBackground(shape(SURFACE,MINT,16));
         brand.addView(mark,new LinearLayout.LayoutParams(dp(48),dp(48)));
         LinearLayout brandText=column();brandText.setPadding(dp(11),0,0,0);
         TextView eyebrow=text("WHATSAPP AUTOMATION",9,MUTED);eyebrow.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         add(brandText,eyebrow,-2);
-        TextView title=text("VYORA",23,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(brandText,title,-2);
+        TextView title=text("VYORA MD",23,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(brandText,title,-2);
         brand.addView(brandText,new LinearLayout.LayoutParams(0,-2,1));
         TextView theme=text(darkTheme?"☀":"☾",22,MINT);theme.setGravity(Gravity.CENTER);
         theme.setBackground(shape(PANEL,STROKE,15));brand.addView(theme,new LinearLayout.LayoutParams(dp(46),dp(46)));
@@ -96,7 +97,7 @@ public final class MainActivity extends Activity {
         space(hero,7);
         TextView headline=text("Your bot. Your control.",23,FG);headline.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(hero,headline,-2);
         space(hero,5);
-        TextView subtitle=text("Kelola project WhatsApp bot langsung dari perangkatmu.",13,MUTED);add(hero,subtitle,-2);
+        TextView subtitle=text("Your WhatsApp companion, now in your control.",13,MUTED);add(hero,subtitle,-2);
         space(hero,14);
         LinearLayout statusRow=row();statusRow.setGravity(Gravity.CENTER_VERTICAL);
         status=text("●  Idle",13,MINT);status.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
