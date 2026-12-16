@@ -19,7 +19,32 @@ import java.util.*;
 
 public final class MainActivity extends Activity {
     private static final int IMPORT=100, BACKUP=101;
-    private final int BG=Color.rgb(16,21,31), PANEL=Color.rgb(27,37,51), FG=Color.rgb(232,239,246), MINT=Color.rgb(104,216,203), MUTED=Color.rgb(165,182,199);
+    private int BG, PANEL, FG, MINT=Color.rgb(104,216,203), MUTED, STROKE, SURFACE;
+    private boolean darkTheme=true;
+    private void applyPalette(){
+        BG=darkTheme?Color.rgb(9,16,24):Color.rgb(241,247,247);
+        PANEL=darkTheme?Color.rgb(18,31,42):Color.WHITE;
+        SURFACE=darkTheme?Color.rgb(24,42,54):Color.rgb(229,240,239);
+        FG=darkTheme?Color.rgb(235,246,245):Color.rgb(22,42,45);
+        MUTED=darkTheme?Color.rgb(151,177,181):Color.rgb(100,126,128);
+        STROKE=darkTheme?Color.rgb(42,67,75):Color.rgb(208,225,222);
+    }
+    android.graphics.drawable.GradientDrawable shape(int color,int stroke,int radius){
+        android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
+        d.setColor(color);d.setCornerRadius(dp(radius));
+        if(stroke!=0)d.setStroke(dp(1),stroke);
+        return d;
+    }
+    LinearLayout card(){
+        LinearLayout v=column();v.setPadding(dp(16),dp(15),dp(16),dp(15));
+        v.setBackground(shape(PANEL,STROKE,22));return v;
+    }
+    TextView heading(String s){TextView t=text(s,16,FG);t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
+    void section(LinearLayout parent,String title){TextView t=heading(title);add(parent,t,-2);space(parent,10);}
+    void styleInput(EditText e){
+        e.setSingleLine(true);e.setPadding(dp(13),0,dp(13),0);
+        e.setBackground(shape(SURFACE,STROKE,14));
+    }
     private final Handler handler=new Handler(Looper.getMainLooper());
     private TextView status, runtime, logs;
     private EditText entry, stdin;
@@ -41,22 +66,74 @@ public final class MainActivity extends Activity {
     LinearLayout row(){LinearLayout a=new LinearLayout(this);a.setOrientation(LinearLayout.HORIZONTAL);return a;}
     void add(LinearLayout a,View v,int h){a.addView(v,new LinearLayout.LayoutParams(-1,h<0?h:dp(h)));}
     void space(LinearLayout a,int n){add(a,new View(this),n);}
-    void button(LinearLayout r,String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextColor(FG);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(PANEL));r.addView(b,new LinearLayout.LayoutParams(0,dp(48),1));b.setOnClickListener(v->action.run());}
+    void button(LinearLayout r,String label,Runnable action){Button b=new Button(this);b.setText(label);b.setTextSize(12);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setAllCaps(false);b.setTextColor(FG);b.setMinHeight(dp(44));b.setPadding(dp(5),0,dp(5),0);b.setBackground(shape(SURFACE,STROKE,14));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(46),1);lp.setMargins(dp(3),0,dp(3),0);r.addView(b,lp);b.setOnClickListener(v->action.run());}
     EditText input(String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setTextColor(FG);e.setHintTextColor(MUTED);return e;}
     @Override public void onCreate(Bundle state){super.onCreate(state);
+        darkTheme=getPreferences(MODE_PRIVATE).getBoolean("dark_theme",true);applyPalette();
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
-        LinearLayout outer=column();outer.setBackgroundColor(BG);outer.setPadding(dp(18),dp(14),dp(18),dp(10));setContentView(outer);
-        TextView title=text("VYORA / RUNNER",24,MINT);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(outer,title,-2);
-        runtime=text("",13,MUTED);add(outer,runtime,-2);space(outer,10);
-        LinearLayout top=row();button(top,"+ Import ZIP",this::pickZip);button(top,"Backup",this::pickBackup);add(outer,top,-2);
-        projects=new Spinner(this);projects.setBackgroundColor(PANEL);add(outer,projects,48);
-        entry=input("Entrypoint, mis. index.js");entry.setText("index.js");add(outer,entry,48);
-        LinearLayout actions=row();button(actions,"NPM Install",()->run("install"));button(actions,"Start",()->run("start"));button(actions,"Stop",this::stop);add(outer,actions,-2);
-        LinearLayout actions2=row();button(actions2,"NPM Start",()->run("npmstart"));button(actions2,"Node -v",()->run("version"));button(actions2,"Files",this::files);add(outer,actions2,-2);
-        LinearLayout statusRow=row();status=text("Idle",14,MINT);statusRow.addView(status,new LinearLayout.LayoutParams(0,dp(32),1));TextView clear=text("Clear",14,MUTED);clear.setPadding(dp(12),dp(4),dp(4),0);clear.setOnClickListener(v->RunnerService.clear());statusRow.addView(clear);add(outer,statusRow,-2);
-        consoleScroll=new ScrollView(this);consoleScroll.setBackgroundColor(Color.rgb(6,11,18));consoleScroll.setFillViewport(true);logs=text("Import ZIP untuk mulai. Jalankan hanya SC yang tepercaya.",12,Color.rgb(151,228,188));logs.setTypeface(Typeface.MONOSPACE);logs.setTextIsSelectable(true);logs.setPadding(dp(12),dp(12),dp(12),dp(12));consoleScroll.addView(logs);outer.addView(consoleScroll,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout io=row();stdin=input("Input console / pairing");io.addView(stdin,new LinearLayout.LayoutParams(0,dp(48),3));button(io,"Send",()->{RunnerService.input(stdin.getText().toString());stdin.setText("");});add(outer,io,-2);
-        projects.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){if(pos>=0&&pos<names.length)guessEntry(names[pos]);}});
+        if(Build.VERSION.SDK_INT>=23)getWindow().getDecorView().setSystemUiVisibility(darkTheme?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        LinearLayout outer=column();outer.setBackgroundColor(BG);
+        outer.setPadding(dp(18),dp(12),dp(18),dp(12));setContentView(outer);
+
+        LinearLayout brand=row();brand.setGravity(Gravity.CENTER_VERTICAL);
+        TextView mark=text("V",29,MINT);mark.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        mark.setGravity(Gravity.CENTER);mark.setBackground(shape(SURFACE,MINT,16));
+        brand.addView(mark,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        LinearLayout brandText=column();brandText.setPadding(dp(11),0,0,0);
+        TextView eyebrow=text("WHATSAPP AUTOMATION",9,MUTED);eyebrow.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        add(brandText,eyebrow,-2);
+        TextView title=text("VYORA",23,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(brandText,title,-2);
+        brand.addView(brandText,new LinearLayout.LayoutParams(0,-2,1));
+        TextView theme=text(darkTheme?"☀":"☾",22,MINT);theme.setGravity(Gravity.CENTER);
+        theme.setBackground(shape(PANEL,STROKE,15));brand.addView(theme,new LinearLayout.LayoutParams(dp(46),dp(46)));
+        theme.setOnClickListener(v->{getPreferences(MODE_PRIVATE).edit().putBoolean("dark_theme",!darkTheme).apply();recreate();});
+        add(outer,brand,-2);space(outer,17);
+
+        ScrollView page=new ScrollView(this);page.setFillViewport(false);
+        LinearLayout content=column();content.setPadding(0,0,0,dp(8));page.addView(content);
+        LinearLayout hero=card();
+        TextView tag=text("VYORA MD  /  RUNNER",10,MINT);tag.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(hero,tag,-2);
+        space(hero,7);
+        TextView headline=text("Your bot. Your control.",23,FG);headline.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(hero,headline,-2);
+        space(hero,5);
+        TextView subtitle=text("Kelola project WhatsApp bot langsung dari perangkatmu.",13,MUTED);add(hero,subtitle,-2);
+        space(hero,14);
+        LinearLayout statusRow=row();statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        status=text("●  Idle",13,MINT);status.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+        runtime=text("Runtime belum tersedia",11,MUTED);runtime.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
+        statusRow.addView(runtime,new LinearLayout.LayoutParams(0,-2,1));
+        add(hero,statusRow,-2);add(content,hero,-2);space(content,13);
+
+        LinearLayout projectCard=card();section(projectCard,"Project workspace");
+        TextView helper=text("Import source VYORA MD atau pilih project yang sudah tersimpan.",12,MUTED);add(projectCard,helper,-2);space(projectCard,10);
+        projects=new Spinner(this);projects.setBackground(shape(SURFACE,STROKE,14));add(projectCard,projects,48);space(projectCard,8);
+        entry=input("Entrypoint, mis. index.js");entry.setText("index.js");styleInput(entry);add(projectCard,entry,48);space(projectCard,10);
+        LinearLayout importRow=row();button(importRow,"＋ Import ZIP",this::pickZip);button(importRow,"Backup",this::pickBackup);add(projectCard,importRow,-2);
+        add(content,projectCard,-2);space(content,13);
+
+        LinearLayout controlCard=card();section(controlCard,"Runtime controls");
+        LinearLayout actions=row();button(actions,"NPM Install",()->run("install"));button(actions,"Start bot",()->run("start"));add(controlCard,actions,-2);space(controlCard,7);
+        LinearLayout actions2=row();button(actions2,"NPM Start",()->run("npmstart"));button(actions2,"Node -v",()->run("version"));button(actions2,"Files",this::files);add(controlCard,actions2,-2);
+        add(content,controlCard,-2);space(content,13);
+
+        LinearLayout consoleCard=card();LinearLayout consoleHead=row();consoleHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView consoleTitle=heading("Live console");consoleHead.addView(consoleTitle,new LinearLayout.LayoutParams(0,-2,1));
+        TextView clear=text("CLEAR",10,MINT);clear.setTypeface(Typeface.DEFAULT,Typeface.BOLD);clear.setPadding(dp(10),dp(7),dp(10),dp(7));clear.setBackground(shape(SURFACE,STROKE,10));clear.setOnClickListener(v->RunnerService.clear());consoleHead.addView(clear);
+        add(consoleCard,consoleHead,-2);space(consoleCard,9);
+        consoleScroll=new ScrollView(this);consoleScroll.setBackground(shape(darkTheme?Color.rgb(5,12,18):Color.rgb(235,243,242),STROKE,15));consoleScroll.setFillViewport(true);
+        logs=text("Import ZIP untuk mulai. Jalankan hanya source code yang kamu percaya.",12,darkTheme?Color.rgb(151,228,188):Color.rgb(40,112,93));
+        logs.setTypeface(Typeface.MONOSPACE);logs.setTextIsSelectable(true);logs.setPadding(dp(12),dp(12),dp(12),dp(12));consoleScroll.addView(logs);
+        consoleCard.addView(consoleScroll,new LinearLayout.LayoutParams(-1,dp(230)));
+        space(consoleCard,9);
+        LinearLayout io=row();stdin=input("Input console / pairing");styleInput(stdin);io.addView(stdin,new LinearLayout.LayoutParams(0,dp(48),3));
+        button(io,"Send",()->{RunnerService.input(stdin.getText().toString());stdin.setText("");});add(consoleCard,io,-2);
+        space(consoleCard,8);
+        button(consoleCard,"Stop process",this::stop);
+        add(content,consoleCard,-2);
+        outer.addView(page,new LinearLayout.LayoutParams(-1,0,1));
+
+        projects.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){if(pos>=0&&pos<names.length)guessEntry(names[pos]);}});
         loadProjects(null);
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},10);
     }
