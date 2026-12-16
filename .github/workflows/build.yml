@@ -10,7 +10,9 @@ on:
     branches: [main]
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Ubuntu 26.04 ships GCC 15, which breaks Node 22's V8 build.
+    # Pin the host toolchain to Ubuntu 24.04 (GCC 13) for compatibility.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
