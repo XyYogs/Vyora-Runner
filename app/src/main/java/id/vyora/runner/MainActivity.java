@@ -78,14 +78,14 @@ public final class MainActivity extends Activity {
 
         LinearLayout brand=row();brand.setGravity(Gravity.CENTER_VERTICAL);
         TextView mark=text("V",29,ACCENT);mark.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        mark.setGravity(Gravity.CENTER);mark.setBackground(shape(SURFACE,MINT,16));
+        mark.setGravity(Gravity.CENTER);mark.setBackground(shape(SURFACE,ACCENT,16));
         brand.addView(mark,new LinearLayout.LayoutParams(dp(48),dp(48)));
         LinearLayout brandText=column();brandText.setPadding(dp(11),0,0,0);
         TextView eyebrow=text("WHATSAPP AUTOMATION",9,MUTED);eyebrow.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         add(brandText,eyebrow,-2);
         TextView title=text("VYORA MD",23,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(brandText,title,-2);
         brand.addView(brandText,new LinearLayout.LayoutParams(0,-2,1));
-        TextView theme=text(darkTheme?"☀":"☾",22,MINT);theme.setGravity(Gravity.CENTER);
+        TextView theme=text(darkTheme?"☀":"☾",22,ACCENT);theme.setGravity(Gravity.CENTER);
         theme.setBackground(shape(PANEL,STROKE,15));brand.addView(theme,new LinearLayout.LayoutParams(dp(46),dp(46)));
         theme.setOnClickListener(v->{getPreferences(MODE_PRIVATE).edit().putBoolean("dark_theme",!darkTheme).apply();recreate();});
         add(outer,brand,-2);space(outer,17);
@@ -93,14 +93,14 @@ public final class MainActivity extends Activity {
         ScrollView page=new ScrollView(this);page.setFillViewport(false);
         LinearLayout content=column();content.setPadding(0,0,0,dp(8));page.addView(content);
         LinearLayout hero=card();
-        TextView tag=text("VYORA MD  /  RUNNER",10,MINT);tag.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(hero,tag,-2);
+        TextView tag=text("VYORA MD  •  ANDROID RUNNER",10,ACCENT);tag.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(hero,tag,-2);
         space(hero,7);
         TextView headline=text("Your bot. Your control.",23,FG);headline.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(hero,headline,-2);
         space(hero,5);
         TextView subtitle=text("Your WhatsApp companion, now in your control.",13,MUTED);add(hero,subtitle,-2);
         space(hero,14);
         LinearLayout statusRow=row();statusRow.setGravity(Gravity.CENTER_VERTICAL);
-        status=text("●  Idle",13,MINT);status.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        status=text("●  Idle",13,ACCENT);status.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
         runtime=text("Runtime belum tersedia",11,MUTED);runtime.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
         statusRow.addView(runtime,new LinearLayout.LayoutParams(0,-2,1));
@@ -120,7 +120,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout consoleCard=card();LinearLayout consoleHead=row();consoleHead.setGravity(Gravity.CENTER_VERTICAL);
         TextView consoleTitle=heading("Live console");consoleHead.addView(consoleTitle,new LinearLayout.LayoutParams(0,-2,1));
-        TextView clear=text("CLEAR",10,MINT);clear.setTypeface(Typeface.DEFAULT,Typeface.BOLD);clear.setPadding(dp(10),dp(7),dp(10),dp(7));clear.setBackground(shape(SURFACE,STROKE,10));clear.setOnClickListener(v->RunnerService.clear());consoleHead.addView(clear);
+        TextView clear=text("CLEAR",10,ACCENT);clear.setTypeface(Typeface.DEFAULT,Typeface.BOLD);clear.setPadding(dp(10),dp(7),dp(10),dp(7));clear.setBackground(shape(SURFACE,STROKE,10));clear.setOnClickListener(v->RunnerService.clear());consoleHead.addView(clear);
         add(consoleCard,consoleHead,-2);space(consoleCard,9);
         consoleScroll=new ScrollView(this);consoleScroll.setBackground(shape(darkTheme?Color.rgb(5,12,18):Color.rgb(235,243,242),STROKE,15));consoleScroll.setFillViewport(true);
         logs=text("Import ZIP untuk mulai. Jalankan hanya source code yang kamu percaya.",12,darkTheme?Color.rgb(151,228,188):Color.rgb(40,112,93));
