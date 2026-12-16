@@ -6,6 +6,9 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.util.Base64;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.*;
@@ -77,8 +80,16 @@ public final class MainActivity extends Activity {
         outer.setPadding(dp(18),dp(12),dp(18),dp(12));setContentView(outer);
 
         LinearLayout brand=row();brand.setGravity(Gravity.CENTER_VERTICAL);
-        TextView mark=text("V",29,ACCENT);mark.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        mark.setGravity(Gravity.CENTER);mark.setBackground(shape(SURFACE,ACCENT,16));
+        FrameLayout mark=new FrameLayout(this);
+        mark.setBackground(shape(SURFACE,ACCENT,16));mark.setClipToOutline(true);
+        TextView fallback=text("V",29,ACCENT);fallback.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        fallback.setGravity(Gravity.CENTER);mark.addView(fallback,new FrameLayout.LayoutParams(-1,-1));
+        try(InputStream avatar=getAssets().open("vyora-avatar.webp.b64");ByteArrayOutputStream bytes=new ByteArrayOutputStream()){
+            byte[] buffer=new byte[4096];int count;while((count=avatar.read(buffer))!=-1)bytes.write(buffer,0,count);
+            byte[] imageBytes=Base64.decode(bytes.toByteArray(),Base64.DEFAULT);
+            Bitmap bitmap=BitmapFactory.decodeByteArray(imageBytes,0,imageBytes.length);
+            if(bitmap!=null){ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setScaleType(ImageView.ScaleType.CENTER_CROP);mark.addView(image,new FrameLayout.LayoutParams(-1,-1));fallback.setVisibility(View.GONE);}
+        }catch(Exception ignored){}
         brand.addView(mark,new LinearLayout.LayoutParams(dp(48),dp(48)));
         LinearLayout brandText=column();brandText.setPadding(dp(11),0,0,0);
         TextView eyebrow=text("WHATSAPP AUTOMATION",9,MUTED);eyebrow.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
