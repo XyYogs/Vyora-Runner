@@ -1,0 +1,35 @@
+# VYORA Runner — Android source (v0.1.0)
+
+Original Java/Android UI for managing local Node.js projects. This is a **source project**, not a ready-to-install APK. No code or binary from the supplied reference APK was reused.
+
+## Features implemented in source
+- Import a ZIP using Android document picker; rejects path escape and caps expanded size at 2 GiB / 50,000 entries.
+- Multi-project selector, package.json main detection, editable entrypoint.
+- Start JS directly (CommonJS or ESM as determined by Node); npm install / npm start; stop.
+- Live console using process pipes and interactive stdin, foreground service notification.
+- Basic file browser/editor and private backup export ZIP (excludes node_modules/.git; includes existing database and session). Stop before backup.
+- No accounts, web server, hidden auto-follow, or network upload of project data by the runner itself.
+
+## Important: two build stages
+1. UI preview: install Android SDK 35, JDK 17, Gradle 8.9 (AGP 8.7.3), run `gradle assembleDebug`. APK: app/build/outputs/apk/debug/app-debug.apk. Preview allows ZIP import/edit/backup but cannot run JavaScript without native runtime. Java source and Gradle build have not been compiled here.
+2. Standalone runner: supply legal/open-source Android ARM64 Bionic-linked PIE executable Node.js >=22.12.0, compatible dependent .so files, complete npm package directory (bin/npm-cli.js plus node_modules), optionally FFmpeg Android ARM64 PIE. Run `scripts/install-runtime.sh /path/node /path/npm /path/ffmpeg /path/libs` (last two arguments optional). Include the original runtime licenses. Then assemble again. The native executable is installed in the APK's extracted native library directory, not copied from arbitrary writable storage. The app invokes it through ProcessBuilder. Desktop Linux/glibc binaries are not compatible.
+   
+A custom Android Node distribution must be built/tested separately, e.g. Node upstream android-configure/NDK. Android support is not guaranteed upstream; verify binary on an actual device and check NDK/backtrace compatibility. See https://github.com/nodejs/node/blob/main/android_configure.py and https://github.com/nodejs/node/issues/58505. FFmpeg needs its own Android build and licensing compliance. Do not take native files from proprietary reference APK without permission.
+
+## Build via GitHub Actions
+1. Create an empty repo, upload all files including hidden .github/workflows/build.yml.
+2. If you want actual runtime, stage native/npm files first. Large runtime binaries may require a suitable licensed distribution/artifact strategy.
+3. GitHub > Actions > Build Android APK > Run workflow. Optionally check build_node to attempt the experimental upstream Node v22.22.0/NDK cross-build (can take a long time or fail; no FFmpeg; not tested here). The default is preview-only unless you supplied a runtime.
+4. Download the debug APK artifact after the workflow succeeds. It will explicitly warn if runtime is absent.
+A website-to-APK converter does not compile this native project.
+
+## VYORA MD compatibility
+Android has different native module ABI and OS restrictions. npm install may fail for Sharp, better-sqlite3, NAPI Canvas, FFmpeg installer and other native dependencies; no Android equivalents are bundled. Do not assume a successful APK build makes VYORA MD run. npm requires its full dependency tree and a shell-compatible Android runtime; scripts invoking a node binary by PATH, native addons or child processes may need adaptation. Test `node -v` then a simple ESM/CJS test project before attempting VYORA.
+The console is not a full PTY/terminal emulator. Stop terminates the direct child; detached grandchildren may remain. Android battery management may kill background processes; no always-on guarantee. No automatic restart, CPU/RAM process monitor or auto-backup in this first version.
+
+## Smoke test (after actual device build)
+- Import a trusted ZIP containing package.json and index.js. Use `examples/smoke-test.zip`.
+- Test Node -v, start, send a line in stdin, stop.
+- Switch project, test editor/backup. Verify ZIP has DB/session when present.
+- Install a pure JavaScript dependency; then test bot pairing separately with trusted SC.
+WARNING: imported source executes with the runner app's privileges. Run only trusted source, and keep backup/session private.
