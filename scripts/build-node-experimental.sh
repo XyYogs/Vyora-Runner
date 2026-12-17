@@ -6,7 +6,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NDK="${1:?Usage: $0 /absolute/path/to/android-ndk v22.x.y}"
 VERSION="${2:-v22.22.0}"
 [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
-WORK="$(mktemp -d)"
+if [[ "${GITHUB_ACTIONS:-}" == true && -n "${RUNNER_TEMP:-}" ]]; then
+  WORK="$RUNNER_TEMP/vyora-node-build"
+  mkdir "$WORK"
+else
+  WORK="$(mktemp -d)"
+fi
 trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 curl --fail --location --retry 3 -O "https://nodejs.org/dist/$VERSION/node-$VERSION.tar.xz"
@@ -61,9 +66,58 @@ source = source.replace(old, new, 1)
 path.write_text(source)
 PY
 
+# GYP uses the target OS (Android) even for its native Linux host toolset.
+# Add the trap-handler implementations needed by the x64 host ARM64 simulator.
+python3.13 - <<'PY'
+from pathlib import Path
+p = Path("tools/v8_gypfiles/v8.gyp")
+s = p.read_text()
+anchor = """                ['(_toolset=="host" and host_arch=="x64" or _toolset=="target" and target_arch=="x64") and (OS in "linux mac win openharmony")', {
+                  'sources': [
+                    '<(V8_ROOT)/src/trap-handler/handler-outside-simulator.cc',
+                  ],
+                }],
+"""
+addition = """                ['OS=="android" and _toolset=="host" and host_os=="linux" and host_arch=="x64"', {
+                  'sources': [
+                    '<(V8_ROOT)/src/trap-handler/handler-inside-posix.cc',
+                    '<(V8_ROOT)/src/trap-handler/handler-outside-posix.cc',
+                    '<(V8_ROOT)/src/trap-handler/handler-outside-simulator.cc',
+                  ],
+                }],
+"""
+if s.count(anchor) != 1:
+    raise SystemExit("Unexpected V8 GYP source; cannot safely apply Android host linker patch")
+p.write_text(s.replace(anchor, anchor + addition, 1))
+PY
+
 # Android-aware configuration; native host compilers are set by the patch above.
 ./android-configure "$NDK" 26 arm64
-make -j"${BUILD_JOBS:-2}"
+# Verify the generated native-host source list before spending time compiling.
+HOST_MK=out/tools/v8_gypfiles/v8_base_without_compiler.host.mk
+for name in handler-inside-posix handler-outside-posix handler-outside-simulator; do
+  grep -Fq "$name.o" "$HOST_MK" || { echo "Missing host linker object: $name"; exit 1; }
+done
+echo "Host trap-handler source check passed."
+make_args=()
+if command -v ccache >/dev/null 2>&1; then
+  export CCACHE_BASEDIR="$PWD"
+  export CCACHE_NOHASHDIR=true
+  TOOLBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+  make_args+=("CC.host=ccache gcc" "CXX.host=ccache g++" "CC.target=ccache $TOOLBIN/aarch64-linux-android26-clang" "CXX.target=ccache $TOOLBIN/aarch64-linux-android26-clang++")
+  ccache --show-stats
+fi
+(
+  while sleep 60; do
+    echo "[heartbeat] $(date -u +%FT%TZ) build active"
+    free -h
+    ps -eo comm,pcpu,rss --sort=-pcpu | head -n 8 || true
+  done
+) &
+heartbeat=$!
+trap 'kill "$heartbeat" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+make -j"${BUILD_JOBS:-2}" "${make_args[@]}"
+if command -v ccache >/dev/null 2>&1; then ccache --show-stats; fi
 test -x out/Release/node
 test -f deps/npm/bin/npm-cli.js
 mkdir -p "$WORK/libs"
