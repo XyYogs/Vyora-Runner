@@ -33,7 +33,7 @@ final class PanelRemote {
     }
     List<Entry> list(String root)throws Exception{
         JSONArray entries=json("/files/list","directory="+RemotePath.encode(root)).getJSONArray("data");
-        if(entries.length()>2000)throw new IOException("Folder terlalu besar.");
+        if(entries.length()>2000)throw new PanelClient.SafeError("Folder terlalu besar.");
         ArrayList<Entry> out=new ArrayList<>();
         for(int i=0;i<entries.length();i++)out.add(new Entry(entries.getJSONObject(i).getJSONObject("attributes")));
         out.sort(Comparator.comparing((Entry e)->e.file).thenComparing(e->e.name,String.CASE_INSENSITIVE_ORDER));return out;
@@ -41,17 +41,17 @@ final class PanelRemote {
     String read(String file)throws Exception{
         byte[] bytes=client.remote("/files/contents","GET","file="+RemotePath.encode(file),null,null,TEXT_LIMIT);
         String result=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
-        if(result.indexOf(0)>=0)throw new IOException("File biner tidak bisa diedit.");
+        if(result.indexOf(0)>=0)throw new PanelClient.SafeError("File biner tidak bisa diedit.");
         return result;
     }
     void write(String file,String text)throws Exception{
         byte[] bytes=text.getBytes(StandardCharsets.UTF_8);
-        if(bytes.length>TEXT_LIMIT||text.indexOf(0)>=0)throw new IOException("File teks melebihi batas.");
+        if(bytes.length>TEXT_LIMIT||text.indexOf(0)>=0)throw new PanelClient.SafeError("File teks melebihi batas.");
         client.remote("/files/write","POST","file="+RemotePath.encode(file),bytes,"text/plain; charset=utf-8",TEXT_LIMIT);
     }
     void rename(String root,String from,String to)throws Exception{
         RemotePath.name(from);RemotePath.name(to);RemotePath.path(root);
-        for(Entry e:list(root))if(e.name.equals(to))throw new IOException("Nama tujuan sudah ada.");
+        for(Entry e:list(root))if(e.name.equals(to))throw new PanelClient.SafeError("Nama tujuan sudah ada.");
         body("/files/rename","PUT",new JSONObject().put("root",root).put("files",new JSONArray().put(new JSONObject().put("from",from).put("to",to))));
     }
     void delete(String root,String name)throws Exception{
@@ -70,22 +70,22 @@ final class PanelRemote {
     }
     static long copy(InputStream in,OutputStream out,long limit)throws IOException{
         byte[] buf=new byte[65536];long total=0;int n;
-        while((n=in.read(buf))!=-1){if(Thread.currentThread().isInterrupted()||total+n>limit)throw new IOException("Transfer dibatalkan atau terlalu besar.");out.write(buf,0,n);total+=n;}
+        while((n=in.read(buf))!=-1){if(Thread.currentThread().isInterrupted()||total+n>limit)throw new PanelClient.SafeError("Transfer dibatalkan atau terlalu besar.");out.write(buf,0,n);total+=n;}
         return total;
     }
     // The signed URL is short lived; never send the Client API bearer to Wings.
     void download(String path,File stage,long expected)throws Exception{
-        if(expected>TRANSFER_LIMIT)throw new IOException("File terlalu besar.");
+        if(expected>TRANSFER_LIMIT)throw new PanelClient.SafeError("File terlalu besar.");
         Request req=new Request.Builder().url(signed("/files/download","file="+RemotePath.encode(path))).build();
         try(Response res=HTTP.newCall(req).execute()){
             if(!res.isSuccessful()||res.body()==null)throw new PanelClient.HttpError(res.code());
             long total;try(InputStream in=res.body().byteStream();OutputStream out=new FileOutputStream(stage)){total=copy(in,out,TRANSFER_LIMIT);}
-            if((expected>=0&&total!=expected)||(res.body().contentLength()>=0&&total!=res.body().contentLength()))throw new IOException("Ukuran transfer tidak cocok.");
+            if((expected>=0&&total!=expected)||(res.body().contentLength()>=0&&total!=res.body().contentLength()))throw new PanelClient.SafeError("Ukuran transfer tidak cocok.");
         }
     }
     void upload(String root,String name,File stage)throws Exception{
         RemotePath.name(name);RemotePath.path(root);
-        if(stage.length()>TRANSFER_LIMIT)throw new IOException("File terlalu besar.");
+        if(stage.length()>TRANSFER_LIMIT)throw new PanelClient.SafeError("File terlalu besar.");
         HttpUrl url=HttpUrl.get(signed("/files/upload",null)).newBuilder().setQueryParameter("directory",root).build();
         RequestBody data=RequestBody.create(MediaType.parse("application/octet-stream"),stage);
         RequestBody multipart=new MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("files",name,data).build();

@@ -192,6 +192,9 @@ public final class MainActivity extends Activity {
         private TextView connection,serverName,serverState,cpu,ram,disk,panelUptime,message;
         private Button connect,disconnect,refresh,start,stop,restart,consoleButton,filesButton;
         private PanelRemoteUi remoteUi;
+        private final PanelProfiles profiles=new PanelProfiles(MainActivity.this);
+        private Button saveProfile,selectProfile;
+        private TextView profileStatus;
         private PanelClient client;private PanelClient.Details details;private PanelClient.Stats stats;
         private boolean pending=false,powerPending=false,destroyed=false;
         private int generation=0;private long nextPoll=0;
@@ -201,13 +204,19 @@ public final class MainActivity extends Activity {
             domain=input("https://panel.example.com");domain.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);domain.setSaveEnabled(false);
             add(setup,text("Domain panel (HTTPS)",12,FG),-2);space(setup,5);add(setup,domain,48);space(setup,10);
             key=input("Client API Key");key.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);key.setTypeface(Typeface.MONOSPACE);
-            key.setSaveEnabled(false);key.setFreezesText(false);key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            key.setSaveEnabled(false);key.setFreezesText(false);key.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
             add(setup,text("Client API Key · API Credentials",12,FG),-2);space(setup,5);add(setup,key,48);space(setup,10);
             id=input("1a7ce997");id.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);id.setSaveEnabled(false);
             add(setup,text("Server ID / identifier",12,FG),-2);space(setup,5);add(setup,id,48);
             space(setup,8);add(setup,text("Key hanya digunakan untuk sesi aplikasi ini. Jangan bagikan key atau jalankan SC yang tidak dipercaya.",11,MUTED),-2);
             LinearLayout actions=row();connect=button(actions,"Hubungkan",this::connect,true);disconnect=button(actions,"Putuskan",this::disconnect);add(setup,actions,-2);
             connection=text("Belum terhubung",13,MUTED);space(setup,5);add(setup,connection,-2);add(screen,setup,-2);space(screen,12);
+            LinearLayout profileCard=card();section(profileCard,"Profil server");
+            profileStatus=text("",12,MUTED);add(profileCard,profileStatus,-2);
+            LinearLayout profileRow=row();saveProfile=button(profileRow,"Simpan profil",this::saveProfile);
+            selectProfile=button(profileRow,"Pilih / kelola",this::chooseProfile,true);add(profileCard,profileRow,-2);
+            add(profileCard,text("Hanya nama, domain dan Server ID yang disimpan. Masukkan API Key lagi saat berpindah.",11,MUTED),-2);
+            add(screen,profileCard,-2);space(screen,12);updateProfiles();
             LinearLayout monitor=card();section(monitor,"Server remote");
             serverName=text("—",18,FG);serverName.setTypeface(Typeface.DEFAULT,Typeface.BOLD);serverName.setMaxLines(3);add(monitor,serverName,-2);
             serverState=text("Status belum tersedia",12,MUTED);add(monitor,serverState,-2);space(monitor,8);
@@ -234,6 +243,7 @@ public final class MainActivity extends Activity {
             disconnect.setEnabled(client!=null&&!powerPending&&!remoteBusy);refresh.setEnabled(linked&&!pending&&!remoteBusy);
             consoleButton.setEnabled(linked&&!pending&&!remoteBusy&&details.has("websocket.connect"));
             filesButton.setEnabled(linked&&!pending&&!remoteBusy&&details.has("file.read"));
+            saveProfile.setEnabled(!pending&&!remoteBusy);selectProfile.setEnabled(!pending&&!remoteBusy);
             start.setEnabled(can("start"));stop.setEnabled(can("stop"));restart.setEnabled(can("restart"));
             if(details==null){serverName.setText("—");}else serverName.setText(details.name+" · "+details.id);
             if(stats==null){serverState.setText("Status belum tersedia");serverState.setTextColor(MUTED);cpu.setText("—");ram.setText("—");disk.setText("—");panelUptime.setText("—");}
@@ -242,6 +252,45 @@ public final class MainActivity extends Activity {
                 cpu.setText(Double.isFinite(stats.cpu)&&stats.cpu>=0?String.format(Locale.US,"%.1f%%",stats.cpu):"—");
                 ram.setText(bytes(stats.memory));disk.setText(bytes(stats.disk));panelUptime.setText(stats.uptime<0?"—":formatUptime(stats.uptime));
             }
+        }
+        private void updateProfiles(){profileStatus.setText(profiles.list().size()+" / "+PanelProfiles.MAX+" profil tersimpan");}
+        private void saveProfile(){
+            if(pending||(remoteUi!=null&&remoteUi.occupied()))return;
+            PanelEndpoint endpoint;
+            try{endpoint=client!=null?client.endpoint:new PanelEndpoint(domain.getText().toString(),id.getText().toString());}
+            catch(IllegalArgumentException e){toast(e.getMessage());return;}
+            EditText label=input("Nama profil");label.setText(details==null?endpoint.server:details.name);
+            new AlertDialog.Builder(MainActivity.this).setTitle("Simpan profil").setView(label)
+                .setNegativeButton("Batal",null).setPositiveButton("Simpan",(d,w)->{
+                    try{if(profiles.save(new PanelProfile(label.getText().toString(),endpoint))){toast("Profil tersimpan tanpa API Key");updateProfiles();}else toast("Profil gagal disimpan.");}
+                    catch(IllegalArgumentException e){toast(e.getMessage());}
+                }).show();
+        }
+        private void chooseProfile(){
+            if(pending||(remoteUi!=null&&remoteUi.occupied()))return;
+            List<PanelProfile> saved=profiles.list();
+            if(saved.isEmpty()){toast("Belum ada profil. Isi domain dan Server ID, lalu simpan.");return;}
+            String[] labels=new String[saved.size()];for(int i=0;i<labels.length;i++)labels[i]=saved.get(i).display();
+            new AlertDialog.Builder(MainActivity.this).setTitle("Pilih profil server").setItems(labels,(d,w)->{
+                PanelProfile p=saved.get(w);
+                new AlertDialog.Builder(MainActivity.this).setTitle(p.label)
+                    .setItems(new String[]{"Gunakan profil","Hapus profil"},(x,action)->{
+                        if(action==0){
+                            Runnable use=()->{
+                                if(pending||(remoteUi!=null&&remoteUi.occupied())){toast("Tunggu proses remote selesai.");return;}
+                                if(client!=null)disconnect();
+                                if(client!=null)return;
+                                domain.setText(p.endpoint.origin);id.setText(p.endpoint.server);key.setText("");
+                                message.setText("Profil dipilih. Isi Client API Key kemudian Hubungkan.");key.requestFocus();
+                            };
+                            if(client!=null)new AlertDialog.Builder(MainActivity.this).setTitle("Ganti server aktif?").setMessage("Sesi panel sekarang akan diputus. Proses hosting tetap berjalan.")
+                                .setNegativeButton("Batal",null).setPositiveButton("Ganti",(v,b)->use.run()).show();
+                            else use.run();
+                        }else new AlertDialog.Builder(MainActivity.this).setTitle("Hapus profil "+p.label+"?")
+                            .setMessage("Hanya profil dari APK yang dihapus, bukan server hosting.")
+                            .setNegativeButton("Batal",null).setPositiveButton("Hapus",(v,b)->{if(profiles.remove(p)){updateProfiles();toast("Profil dihapus");}else toast("Penghapusan gagal.");}).show();
+                    }).setNegativeButton("Batal",null).show();
+            }).setNegativeButton("Tutup",null).show();
         }
         private String bytes(long b){return b<0?"—":b>=1073741824L?String.format(Locale.US,"%.2f GB",b/1073741824.0):String.format(Locale.US,"%.1f MB",b/1048576.0);}
         private boolean can(String signal){
@@ -457,7 +506,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA",24,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.14f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("RUNNER  0.8.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("RUNNER  0.9.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -553,9 +602,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.8.0 · Royal Violet Edition · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.9.0 · Royal Violet Edition · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.8.0",14,FG),-2);add(about,text("Live console panel · Remote file manager · Transfer file melalui HTTPS",12,MUTED),-2);
+        add(about,text("Changelog 0.9.0",14,FG),-2);add(about,text("Profil multi-server · Live Console & File Manager · Key hanya di memori",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         panelMode=new PanelMode(screens[4]);
         bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
@@ -575,7 +624,7 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",currentTab);out.putBoolean("fullscreen",fullscreen);out.putString("backupName",backupName);out.putBoolean("autoRestart",autoRestart.isChecked());if(pendingZip!=null){out.putString("zipUri",pendingZip.toString());out.putString("zipName",pendingName);}}
     @Override protected void onDestroy(){if(panelMode!=null)panelMode.destroy();if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
     @Override protected void onStart(){super.onStart();handler.post(refresh);}
-    @Override protected void onStop(){handler.removeCallbacks(refresh);super.onStop();}
+    @Override protected void onStop(){handler.removeCallbacks(refresh);if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.background();super.onStop();}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     void loadProjects(String select){
         File[] folders=ProjectFiles.root(this).listFiles(f->f.isDirectory()&&!Files.isSymbolicLink(f.toPath())&&!f.getName().startsWith(".")&&new File(f,"package.json").isFile());

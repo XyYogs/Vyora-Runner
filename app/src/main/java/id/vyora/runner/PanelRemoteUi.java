@@ -53,7 +53,7 @@ final class PanelRemoteUi implements AutoCloseable {
         ScrollView scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setBackground(a.shape(0xff100a1e,0xff442c60,8));
         TextView log=a.text("",12,GREEN);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8));scroll.addView(log);
         a.add(layout,scroll,Math.max(180,Math.min(400,(int)(a.getResources().getDisplayMetrics().heightPixels/a.getResources().getDisplayMetrics().density)-280)));
-        EditText cmd=a.input("Command server");cmd.setSaveEnabled(false);cmd.setFreezesText(false);cmd.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);a.add(layout,cmd,48);
+        EditText cmd=a.input("Command server");cmd.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);cmd.setSaveEnabled(false);cmd.setFreezesText(false);cmd.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);a.add(layout,cmd,48);
         LinearLayout buttons=a.row();Button send=a.button(buttons,"Kirim",()->{
             String value=cmd.getText().toString();
             if(value.trim().isEmpty()||!session.ready()||!permits("control.console"))return;
@@ -126,14 +126,14 @@ final class PanelRemoteUi implements AutoCloseable {
         task("Membaca teks",()->remote.read(path),content->{
             EditText editor=a.input("Isi file");editor.setSingleLine(false);editor.setGravity(Gravity.TOP|Gravity.LEFT);
             editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            editor.setTypeface(Typeface.MONOSPACE);editor.setSaveEnabled(false);editor.setFreezesText(false);editor.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            editor.setTypeface(Typeface.MONOSPACE);editor.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);editor.setSaveEnabled(false);editor.setFreezesText(false);editor.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
             editor.setText(content);editor.setEnabled(permits("file.update"));editor.setMinHeight(a.dp(240));
             AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle(path).setView(editor).setNegativeButton("Kembali",(d,w)->browse(root));
             if(permits("file.update"))b.setPositiveButton("Simpan",(d,w)->{
                 String updated=editor.getText().toString();
                 if(updated.equals(content)){browse(root);return;}
                 confirm("Timpa file?",path+"\nPerubahan dari perangkat lain akan ditolak jika terdeteksi.",()->mutate(root,"Simpan",()->{
-                    if(!remote.read(path).equals(content))throw new IOException("File berubah sejak dibaca.");remote.write(path,updated);
+                    if(!remote.read(path).equals(content))throw new PanelClient.SafeError("File berubah sejak dibaca.");remote.write(path,updated);
                 }),()->browse(root));
             });show(b.create());
         },()->browse(root));
@@ -156,7 +156,7 @@ final class PanelRemoteUi implements AutoCloseable {
             }catch(Exception ex){a.toast("Nama file tidak valid.");browse(root);return;}
             confirm("Upload file?",RemotePath.child(root,name)+"\nFile dengan nama sama mungkin ditimpa. Maksimum 128 MB.",()->mutate(root,"Upload",()->{
                 // Require update permission for known collisions, reject symlink target.
-                for(PanelRemote.Entry existing:remote.list(root))if(existing.name.equals(name)&&(!details.has("file.update")||existing.symlink||!existing.file))throw new IOException("Tujuan tidak dapat ditimpa.");
+                for(PanelRemote.Entry existing:remote.list(root))if(existing.name.equals(name)&&(!details.has("file.update")||existing.symlink||!existing.file))throw new PanelClient.SafeError("Tujuan tidak dapat ditimpa.");
                 File stage=File.createTempFile("panel-upload-",".tmp",a.getCacheDir());
                 try{try(InputStream in=a.getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(stage)){
                     if(in==null)throw new IOException();PanelRemote.copy(in,out,PanelRemote.TRANSFER_LIMIT);}
@@ -175,5 +175,6 @@ final class PanelRemoteUi implements AutoCloseable {
             },v->{a.toast("Download tersimpan");browse(root);},()->browse(root));
         }else browse(root);
     }
+    void background(){if(console!=null){console.close();console=null;if(dialog!=null)dialog.dismiss();}}
     @Override public void close(){closed=true;handler.removeCallbacksAndMessages(null);if(console!=null)console.close();console=null;if(dialog!=null)dialog.dismiss();worker.shutdownNow();pickRoot=null;pickedEntry=null;}
 }

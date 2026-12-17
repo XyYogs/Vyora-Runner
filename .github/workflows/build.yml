@@ -127,9 +127,10 @@ jobs:
       - name: Test Pterodactyl endpoint validation
         run: |
           mkdir -p "$RUNNER_TEMP/vyora-panel-test"
-          javac -d "$RUNNER_TEMP/vyora-panel-test" app/src/main/java/id/vyora/runner/PanelEndpoint.java app/src/main/java/id/vyora/runner/RemotePath.java tests/PanelEndpointTest.java tests/RemotePathTest.java
+          javac -d "$RUNNER_TEMP/vyora-panel-test" app/src/main/java/id/vyora/runner/PanelEndpoint.java app/src/main/java/id/vyora/runner/RemotePath.java app/src/main/java/id/vyora/runner/PanelProfile.java tests/PanelEndpointTest.java tests/RemotePathTest.java tests/PanelProfileTest.java
           java -cp "$RUNNER_TEMP/vyora-panel-test" id.vyora.runner.PanelEndpointTest
           java -cp "$RUNNER_TEMP/vyora-panel-test" id.vyora.runner.RemotePathTest
+          java -cp "$RUNNER_TEMP/vyora-panel-test" id.vyora.runner.PanelProfileTest
       - name: Patch and test Android npm lifecycle CLI
         run: |
           if test -f app/src/main/jniLibs/arm64-v8a/libnode_exec.so; then

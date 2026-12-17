@@ -64,7 +64,7 @@ final class PanelClient {
             if(code==204)return new byte[0];
             if(code!=200)throw new HttpError(code);
             ByteArrayOutputStream out=new ByteArrayOutputStream();
-            try(InputStream in=c.getInputStream()){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>limit)throw new IOException("Respons melebihi batas.");out.write(buf,0,n);}}
+            try(InputStream in=c.getInputStream()){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>limit)throw new SafeError("Respons melebihi batas.");out.write(buf,0,n);}}
             return out.toByteArray();
         }finally{c.disconnect();}
     }
@@ -98,11 +98,12 @@ final class PanelClient {
             return new JSONObject(data.toString("UTF-8"));
         }finally{c.disconnect();}
     }
+    static final class SafeError extends IOException{SafeError(String note){super(note);}}
     static final class HttpError extends IOException{
         final int status;HttpError(int status){super(PanelEndpoint.explain(status));this.status=status;}
     }
     static String friendly(Exception e){
-        if(e instanceof HttpError)return e.getMessage();
+        if(e instanceof HttpError||e instanceof SafeError)return e.getMessage();
         if(e instanceof javax.net.ssl.SSLException)return "Sertifikat HTTPS tidak valid atau koneksi TLS gagal.";
         if(e instanceof java.net.SocketTimeoutException)return "Panel tidak merespons tepat waktu.";
         if(e instanceof java.net.UnknownHostException)return "Domain panel tidak ditemukan.";
