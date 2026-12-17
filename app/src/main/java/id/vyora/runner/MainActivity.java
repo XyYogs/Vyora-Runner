@@ -190,7 +190,8 @@ public final class MainActivity extends Activity {
         private final ExecutorService worker=Executors.newSingleThreadExecutor();
         private EditText domain,key,id;
         private TextView connection,serverName,serverState,cpu,ram,disk,panelUptime,message;
-        private Button connect,disconnect,refresh,start,stop,restart;
+        private Button connect,disconnect,refresh,start,stop,restart,consoleButton,filesButton;
+        private PanelRemoteUi remoteUi;
         private PanelClient client;private PanelClient.Details details;private PanelClient.Stats stats;
         private boolean pending=false,powerPending=false,destroyed=false;
         private int generation=0;private long nextPoll=0;
@@ -217,14 +218,22 @@ public final class MainActivity extends Activity {
             LinearLayout controls=card();section(controls,"Kontrol server panel");
             LinearLayout row=row();start=button(row,"Start",()->confirm("start"),true);stop=button(row,"Stop",()->confirm("stop"));restart=button(row,"Restart",()->confirm("restart"));add(controls,row,-2);
             add(controls,text("Aksi ini mengubah keadaan server hosting, bukan proses Node lokal. Izin API server tetap berlaku.",11,MUTED),-2);
-            add(screen,controls,-2);render();
+            add(screen,controls,-2);space(screen,12);
+            LinearLayout remoteTools=card();section(remoteTools,"Alat server remote");
+            LinearLayout tools=row();consoleButton=button(tools,"Live console",()->{if(remoteUi!=null)remoteUi.openConsole();},true);
+            filesButton=button(tools,"File manager",()->{if(remoteUi!=null)remoteUi.openFiles();});add(remoteTools,tools,-2);
+            add(remoteTools,text("Akses mengikuti izin server. Transfer maks. 128 MB, edit teks maks. 1 MB. Jangan bagikan log atau session WhatsApp.",11,MUTED),-2);
+            add(screen,remoteTools,-2);render();
         }
         boolean locked(){return client!=null||pending;}
         private void render(){
             boolean linked=client!=null&&details!=null;
+            boolean remoteBusy=remoteUi!=null&&remoteUi.occupied();
             domain.setEnabled(client==null&&!pending);key.setEnabled(client==null&&!pending);id.setEnabled(client==null&&!pending);
             connect.setEnabled(client==null&&!pending&&!RunnerService.busy()&&!loading);
-            disconnect.setEnabled(client!=null&&!powerPending);refresh.setEnabled(linked&&!pending);
+            disconnect.setEnabled(client!=null&&!powerPending&&!remoteBusy);refresh.setEnabled(linked&&!pending&&!remoteBusy);
+            consoleButton.setEnabled(linked&&!pending&&!remoteBusy&&details.has("websocket.connect"));
+            filesButton.setEnabled(linked&&!pending&&!remoteBusy&&details.has("file.read"));
             start.setEnabled(can("start"));stop.setEnabled(can("stop"));restart.setEnabled(can("restart"));
             if(details==null){serverName.setText("—");}else serverName.setText(details.name+" · "+details.id);
             if(stats==null){serverState.setText("Status belum tersedia");serverState.setTextColor(MUTED);cpu.setText("—");ram.setText("—");disk.setText("—");panelUptime.setText("—");}
@@ -236,7 +245,7 @@ public final class MainActivity extends Activity {
         }
         private String bytes(long b){return b<0?"—":b>=1073741824L?String.format(Locale.US,"%.2f GB",b/1073741824.0):String.format(Locale.US,"%.1f MB",b/1048576.0);}
         private boolean can(String signal){
-            if(client==null||details==null||stats==null||pending||stats.suspended||!details.allows(signal))return false;
+            if(client==null||details==null||stats==null||pending||stats.suspended||(remoteUi!=null&&remoteUi.occupied())||!details.allows(signal))return false;
             return signal.equals("start")?"offline".equals(stats.state):"running".equals(stats.state);
         }
         private void connect(){
@@ -253,7 +262,7 @@ public final class MainActivity extends Activity {
                     PanelClient.Stats st=null;String note="Koneksi terverifikasi.";
                     try{st=c.stats();}catch(Exception e){note="Server ditemukan; resource belum tersedia: "+PanelClient.friendly(e);}
                     final PanelClient.Stats readyStats=st;final String result=note;
-                    runOnUiThread(()->{if(!valid(ticket,c))return;details=d;stats=readyStats;pending=false;nextPoll=SystemClock.elapsedRealtime()+15000;
+                    runOnUiThread(()->{if(!valid(ticket,c))return;details=d;remoteUi=new PanelRemoteUi(MainActivity.this,c,d);stats=readyStats;pending=false;nextPoll=SystemClock.elapsedRealtime()+15000;
                         connection.setText("Terhubung · "+c.endpoint.origin);connection.setTextColor(SUCCESS);message.setText(result);render();});
                 }catch(Exception e){String error=PanelClient.friendly(e);runOnUiThread(()->{if(!valid(ticket,c))return;c.close();client=null;pending=false;details=null;stats=null;connection.setText(error);connection.setTextColor(RED);message.setText("Koneksi belum terbentuk.");render();});}
             });
@@ -262,10 +271,10 @@ public final class MainActivity extends Activity {
         void tick(boolean visible){
             if(destroyed)return;
             render();
-            if(visible&&client!=null&&details!=null&&!pending&&SystemClock.elapsedRealtime()>=nextPoll)query(true);
+            if(visible&&client!=null&&details!=null&&!pending&&(remoteUi==null||!remoteUi.occupied())&&SystemClock.elapsedRealtime()>=nextPoll)query(true);
         }
         private void query(boolean automatic){
-            if(client==null||details==null||pending||destroyed)return;
+            if(client==null||details==null||pending||destroyed||(remoteUi!=null&&remoteUi.occupied()))return;
             PanelClient c=client;int ticket=generation;pending=true;render();
             if(!automatic)message.setText("Memperbarui resource server…");
             worker.submit(()->{
@@ -275,7 +284,7 @@ public final class MainActivity extends Activity {
                         connection.setText("Terhubung · "+c.endpoint.origin);connection.setTextColor(SUCCESS);message.setText("Resource diperbarui dari panel.");render();});
                 }catch(Exception e){String err=PanelClient.friendly(e);int code=e instanceof PanelClient.HttpError?((PanelClient.HttpError)e).status:0;
                     runOnUiThread(()->{if(!valid(ticket,c))return;stats=null;pending=false;nextPoll=SystemClock.elapsedRealtime()+60000;
-                        connection.setText("Koneksi perlu diperiksa");connection.setTextColor(RED);message.setText(err);if(code==401||code==403){c.close();client=null;details=null;connection.setText("Akses panel ditolak");}render();});
+                        connection.setText("Koneksi perlu diperiksa");connection.setTextColor(RED);message.setText(err);if(code==401||code==403){closeRemote();c.close();client=null;details=null;connection.setText("Akses panel ditolak");}render();});
                 }
             });
         }
@@ -297,11 +306,12 @@ public final class MainActivity extends Activity {
             });
         }
         private void disconnect(){
-            if(powerPending)return;
-            generation++;if(client!=null)client.close();client=null;details=null;stats=null;pending=false;key.setText("");
+            if(powerPending||(remoteUi!=null&&remoteUi.occupied()))return;
+            closeRemote();generation++;if(client!=null)client.close();client=null;details=null;stats=null;pending=false;key.setText("");
             connection.setText("Koneksi diputus · server tetap berjalan sesuai statusnya");connection.setTextColor(MUTED);message.setText("Hubungkan lagi dengan Client API Key.");render();
         }
-        void destroy(){destroyed=true;generation++;if(client!=null)client.close();client=null;worker.shutdownNow();}
+        void closeRemote(){if(remoteUi!=null)remoteUi.close();remoteUi=null;}
+        void destroy(){destroyed=true;closeRemote();generation++;if(client!=null)client.close();client=null;worker.shutdownNow();}
     }
 
     private void applyFullscreen(){
@@ -447,7 +457,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA",24,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.14f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("RUNNER  0.7.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("RUNNER  0.8.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -543,9 +553,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.7.0 · Royal Violet Edition · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.8.0 · Royal Violet Edition · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.7.0",14,FG),-2);add(about,text("Mode Panel Pterodactyl · Monitoring server remote · Kontrol Start, Stop, Restart",12,MUTED),-2);
+        add(about,text("Changelog 0.8.0",14,FG),-2);add(about,text("Live console panel · Remote file manager · Transfer file melalui HTTPS",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         panelMode=new PanelMode(screens[4]);
         bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
@@ -628,7 +638,9 @@ public final class MainActivity extends Activity {
     }
     String displayName(Uri uri){try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())return c.getString(0);}catch(Exception ignored){}return "bot.zip";}
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        super.onActivityResult(request,result,data);
+        if(request==PanelRemoteUi.UPLOAD||request==PanelRemoteUi.DOWNLOAD){if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.activityResult(request,result,data);return;}
+        if(result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
         if(request==IMPORT){
             if(loading||RunnerService.busy()){toast("Hentikan proses terlebih dahulu");return;}

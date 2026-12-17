@@ -29,7 +29,8 @@ final class PanelClient {
             if(all!=null)for(int i=0;i<all.length();i++)p.add(all.optString(i));
             permissions=Collections.unmodifiableSet(p);
         }
-        boolean allows(String signal){return !suspended&&!installing&&(owner||permissions.contains("*")||permissions.contains("control."+signal));}
+        boolean has(String permission){return !suspended&&!installing&&(owner||permissions.contains("*")||permissions.contains(permission));}
+        boolean allows(String signal){return has("control."+signal);}
     }
     static final class Stats {
         final String state;final boolean suspended;final double cpu;final long memory,disk,uptime;
@@ -48,6 +49,25 @@ final class PanelClient {
     private volatile String key;
     PanelClient(PanelEndpoint endpoint,String key){this.endpoint=endpoint;this.key=PanelEndpoint.token(key);}
     void close(){key=null;}
+    boolean active(){return key!=null;}
+    // Only explicitly implemented client API actions may use the bearer token.
+    byte[] remote(String action,String method,String query,byte[] body,String type,int limit)throws Exception{
+        if(!Arrays.asList("/websocket","/files/list","/files/contents","/files/write","/files/rename","/files/delete","/files/decompress","/files/download","/files/upload","/command").contains(action))
+            throw new IllegalArgumentException("Endpoint tidak dikenal.");
+        String auth=key;if(auth==null)throw new IOException("Koneksi sudah diputus.");
+        HttpsURLConnection c=(HttpsURLConnection)new URL(endpoint.origin+"/api/client/servers/"+endpoint.server+action+(query==null?"":"?"+query)).openConnection();
+        c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(30000);c.setUseCaches(false);
+        c.setRequestMethod(method);c.setRequestProperty("Authorization","Bearer "+auth);c.setRequestProperty("Accept","application/json");
+        try{
+            if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type",type);c.setFixedLengthStreamingMode(body.length);try(OutputStream out=c.getOutputStream()){out.write(body);}}
+            int code=c.getResponseCode();
+            if(code==204)return new byte[0];
+            if(code!=200)throw new HttpError(code);
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            try(InputStream in=c.getInputStream()){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>limit)throw new IOException("Respons melebihi batas.");out.write(buf,0,n);}}
+            return out.toByteArray();
+        }finally{c.disconnect();}
+    }
     Details details()throws Exception{return new Details(request("",null),endpoint);}
     Stats stats()throws Exception{return new Stats(request("/resources",null));}
     void power(String signal)throws Exception{request("/power","{\"signal\":\""+PanelEndpoint.signal(signal)+"\"}");}
