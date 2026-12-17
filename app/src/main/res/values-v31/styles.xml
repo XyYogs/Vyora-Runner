@@ -1,0 +1,17 @@
+<resources>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#090C14</item>
+        <item name="android:navigationBarColor">#090C14</item>
+        <item name="android:windowBackground">#090C14</item>
+        <item name="android:colorAccent">#A68BFF</item>
+        <item name="android:colorControlActivated">#73F2D6</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
+        <item name="android:colorBackgroundFloating">#141928</item>
+        <item name="android:textColorPrimary">#F1F3FD</item>
+        <item name="android:textColorSecondary">#A3ACC3</item>
+        <item name="android:windowSplashScreenBackground">#090C14</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/runner_icon</item>
+    </style>
+</resources>
