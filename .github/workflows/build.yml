@@ -113,6 +113,15 @@ jobs:
           else
             echo "::warning::Building preview APK only; no local native Node/npm runtime included."
           fi
+      - name: Patch and test Android npm lifecycle CLI
+        run: |
+          if test -f app/src/main/jniLibs/arm64-v8a/libnode_exec.so; then
+            python3 scripts/patch-npm-android.py app/src/main/assets/npm
+            python3 scripts/test-npm-android.py app/src/main/assets/npm
+          elif test "$GITHUB_EVENT_NAME" = push; then
+            echo "::error::Android runtime cache unavailable; no functional APK can be produced."
+            exit 1
+          fi
       - run: gradle --no-daemon assembleDebug
       - name: Verify bundled npm archive
         run: |
@@ -130,6 +139,8 @@ jobs:
                   assert expected == actual, f'Missing/extra npm files: {expected-actual}, {actual-expected}'
                   assert npm.testzip() is None, 'npm archive CRC failed'
                   assert 'node_modules/@sigstore/protobuf-specs/dist/__generated__/envelope.js' in actual
+                  assert 'node_modules/@npmcli/run-script/lib/vyora-android-cli.cjs' in actual
+                  assert b'vyora-android-cli.cjs' in npm.read('node_modules/@npmcli/run-script/lib/make-spawn-args.js')
                   print(f'Verified ALL {len(actual)} npm files in APK, including Sigstore generated modules.')
           PY
           else

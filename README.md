@@ -1,4 +1,4 @@
-# VYORA Runner — Android source (v0.1.0)
+# VYORA Runner — Android source (v0.2.2)
 
 Original Java/Android UI for managing local Node.js projects. This is a **source project**, not a ready-to-install APK. No code or binary from the supplied reference APK was reused.
 
@@ -12,7 +12,7 @@ Original Java/Android UI for managing local Node.js projects. This is a **source
 
 ## Important: two build stages
 1. UI preview: install Android SDK 35, JDK 17, Gradle 8.9 (AGP 8.7.3), run `gradle assembleDebug`. APK: app/build/outputs/apk/debug/app-debug.apk. Preview allows ZIP import/edit/backup but cannot run JavaScript without native runtime. Java source and Gradle build have not been compiled here.
-2. Standalone runner: supply legal/open-source Android ARM64 Bionic-linked PIE executable Node.js >=22.12.0, compatible dependent .so files, complete npm package directory (bin/npm-cli.js plus node_modules), optionally FFmpeg Android ARM64 PIE. Run `scripts/install-runtime.sh /path/node /path/npm /path/ffmpeg /path/libs` (last two arguments optional). Include the original runtime licenses. Then assemble again. The native executable is installed in the APK's extracted native library directory, not copied from arbitrary writable storage. The app invokes it through ProcessBuilder. Desktop Linux/glibc binaries are not compatible.
+2. Standalone runner: supply legal/open-source Android ARM64 Bionic-linked PIE executable Node.js >=22.12.0, compatible dependent .so files, complete npm package directory (bin/npm-cli.js plus node_modules), optionally FFmpeg Android ARM64 PIE. Run `scripts/install-runtime.sh /path/node /path/npm /path/ffmpeg /path/libs` (last two arguments optional). Include the original runtime licenses. Run `python3 scripts/patch-npm-android.py app/src/main/assets/npm` before assembly (GitHub Actions applies and tests this automatically), then assemble again. The native executable is installed in the APK's extracted native library directory, not copied from arbitrary writable storage. The app invokes it through ProcessBuilder. Desktop Linux/glibc binaries are not compatible.
    
 A custom Android Node distribution must be built/tested separately, e.g. Node upstream android-configure/NDK. Android support is not guaranteed upstream; verify binary on an actual device and check NDK/backtrace compatibility. See https://github.com/nodejs/node/blob/main/android_configure.py and https://github.com/nodejs/node/issues/58505. FFmpeg needs its own Android build and licensing compliance. Do not take native files from proprietary reference APK without permission.
 
@@ -33,3 +33,6 @@ The console is not a full PTY/terminal emulator. Stop terminates the direct chil
 - Switch project, test editor/backup. Verify ZIP has DB/session when present.
 - Install a pure JavaScript dependency; then test bot pairing separately with trusted SC.
 WARNING: imported source executes with the runner app's privileges. Run only trusted source, and keep backup/session private.
+
+## v0.2.2: Android npm lifecycle adapter
+Npm's selected JS CLI commands (including prebuild-install and node-gyp) are interpreted by the APK's Node instead of directly executing scripts in writable app data. This retains shell exit codes and lifecycle hooks; it does not supply native addons, Python, a C/C++ toolchain, or FFmpeg. Explicit paths, quoted command names and arbitrary non-JS executables are not covered. The app keeps target SDK 35. Native dependencies still require compatible Android builds or changes to the bot. npm install uses foreground scripts for clearer logs. Start accepts a file name or a simple `node index.js` input (no arbitrary shell arguments). Host integration tests run against the bundled npm distribution; Android device testing is still required.

@@ -14,7 +14,8 @@ final class NpmRuntime {
     private static boolean complete(File dir) {
         return new File(dir,"bin/npm-cli.js").isFile()
             && new File(dir,"package.json").isFile()
-            && new File(dir,GENERATED).isFile();
+            && new File(dir,GENERATED).isFile()
+            && new File(dir,"node_modules/@npmcli/run-script/lib/vyora-android-cli.cjs").isFile();
     }
     static boolean ready(File dir,String digest) {
         try {
@@ -56,7 +57,7 @@ final class NpmRuntime {
                     in.closeEntry();
                 }
             }
-            if(!complete(stage))throw new IOException("Paket npm tidak lengkap (termasuk modul Sigstore)");
+            if(!complete(stage))throw new IOException("Paket npm tidak lengkap (modul Sigstore atau adapter Android hilang)");
             Files.write(new File(stage,MARKER).toPath(),digest.getBytes(StandardCharsets.US_ASCII));
             if(backup.exists())ProjectFiles.deleteTree(backup);
             if(dest.exists()&&!dest.renameTo(backup))throw new IOException("Gagal mengganti runtime npm lama");

@@ -7,6 +7,7 @@ import android.system.Os;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import org.json.JSONObject;
 
 public final class RunnerService extends Service {
     public static final String ACTION_RUN="id.vyora.runner.RUN", ACTION_STOP="id.vyora.runner.STOP";
@@ -72,6 +73,30 @@ public final class RunnerService extends Service {
         if(dest.exists()||java.nio.file.Files.isSymbolicLink(dest.toPath()))dest.delete();
         Os.symlink(src.getAbsolutePath(),dest.getAbsolutePath());
     }
+    private void warnNativeDependencies(File dir) {
+        try {
+            JSONObject json=new JSONObject(new String(java.nio.file.Files.readAllBytes(
+                new File(dir,"package.json").toPath()),StandardCharsets.UTF_8));
+            Set<String> found=new LinkedHashSet<>();
+            String[] nativeNames={"better-sqlite3","sqlite3","sharp","@napi-rs/canvas","canvas",
+                "ffmpeg-static","@ffmpeg-installer/ffmpeg","@ffprobe-installer/ffprobe","@zapo-js/voip"};
+            for(String section:new String[]{"dependencies","optionalDependencies","devDependencies"}){
+                JSONObject deps=json.optJSONObject(section);
+                if(deps!=null)for(String dependency:nativeNames)if(deps.has(dependency))found.add(dependency);
+            }
+            if(!found.isEmpty())append("\n[Kompatibilitas] Dependency yang mungkin membutuhkan binary Android: "
+                +String.join(", ",found)+".\n"
+                +"[Kompatibilitas] Node-gyp CLI tersedia, tetapi compiler C/C++, Python dan FFmpeg belum dibundel.\n");
+        }catch(Exception e){append("\n[Runner] Tidak dapat membaca daftar dependency: "+e.getMessage()+"\n");}
+    }
+    private File entryFile(File dir,String entry)throws IOException {
+        if(entry==null||entry.trim().isEmpty())throw new IOException("Masukkan entrypoint, mis. index.js");
+        String value=entry.trim();
+        File js=ProjectFiles.safe(dir,value);
+        if(!js.isFile()&&value.startsWith("node "))js=ProjectFiles.safe(dir,value.substring(5).trim());
+        if(!js.isFile())throw new IOException("Entrypoint tidak ditemukan: "+value+". Masukkan nama file, tanpa argumen shell.");
+        return js;
+    }
     private void execute(String name,String op,String entry){
         java.lang.Process local=null;
         try{
@@ -82,21 +107,22 @@ public final class RunnerService extends Service {
             if("install".equals(op)||"npmstart".equals(op)){
                 if(!npm(this).isFile())throw new IOException("npm runtime belum tersedia");
                 args.add(npm(this).getAbsolutePath());
-                if("install".equals(op)){args.add("install");args.add("--no-audit");args.add("--no-fund");}
+                if("install".equals(op)){warnNativeDependencies(dir);args.add("install");args.add("--no-audit");args.add("--no-fund");args.add("--foreground-scripts");}
                 else args.add("start");
             }else if("version".equals(op)){args.add("--version");}
-            else{if(entry==null||entry.trim().isEmpty())throw new IOException("Masukkan entrypoint");File js=ProjectFiles.safe(dir,entry.trim());if(!js.isFile())throw new IOException("Entrypoint tidak ditemukan");args.add(js.getAbsolutePath());}
+            else{args.add(entryFile(dir,entry).getAbsolutePath());}
             ProcessBuilder pb=new ProcessBuilder(args).directory(dir).redirectErrorStream(true);
             Map<String,String> env=pb.environment();
             env.put("PATH",bin.getAbsolutePath()+":"+getApplicationInfo().nativeLibraryDir+":/system/bin:/system/xbin");
             env.put("LD_LIBRARY_PATH",getApplicationInfo().nativeLibraryDir);
             env.put("HOME",getFilesDir().getAbsolutePath());env.put("TMPDIR",getCacheDir().getAbsolutePath());
-            env.put("npm_config_script_shell","/system/bin/sh");env.put("npm_config_cache",new File(getCacheDir(),"npm").getAbsolutePath());
+            env.put("VYORA_ANDROID_CLI","1");env.put("npm_config_script_shell","/system/bin/sh");env.put("npm_config_cache",new File(getCacheDir(),"npm").getAbsolutePath());
             status="Running: "+op;append("\n$ "+op+" ("+name+")\n");
             synchronized(LOCK){if(stopping)throw new IOException("Dibatalkan");local=pb.start();child=local;}
             getSystemService(NotificationManager.class).notify(41,notification(status));
             try(Reader r=new InputStreamReader(local.getInputStream(),StandardCharsets.UTF_8)){char[] b=new char[2048];int n;while((n=r.read(b))!=-1)append(new String(b,0,n));}
             int exit=local.waitFor();append("\n[Exit "+exit+"]\n");
+            if(exit!=0&&!stopping&&"install".equals(op))append("[Runner] Instalasi gagal. Baca error package di atas. CLI JavaScript didukung; addon native tetap membutuhkan build atau binary Android ARM64 yang kompatibel. Jangan gunakan Start sebelum dependency wajib terpasang.\n");
         }catch(Exception e){append("\n[Runner] "+e.getMessage()+"\n");}
         finally{
             if(local!=null&&local.isAlive())local.destroyForcibly();
