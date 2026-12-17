@@ -5,7 +5,7 @@ on:
       build_node:
         description: Attempt experimental upstream Android Node build (slow, may fail)
         type: boolean
-        default: false
+        default: true
   push:
     branches: [main]
 jobs:
@@ -36,25 +36,25 @@ jobs:
           key: node22.22.0-ndk27d-arm64-${{ hashFiles('scripts/build-node-experimental.sh', 'scripts/install-runtime.sh') }}
       - name: Restore compiler cache
         id: ccache
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_node && steps.runtime.outputs.cache-hit != 'true' }}
+        if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.build_node) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-node]'))) && steps.runtime.outputs.cache-hit != 'true' }}
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ccache
           key: ccache-node22.22.0-ndk27d-ubuntu24-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ccache-node22.22.0-ndk27d-ubuntu24-
       - name: Install compiler cache
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_node && steps.runtime.outputs.cache-hit != 'true' }}
+        if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.build_node) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-node]'))) && steps.runtime.outputs.cache-hit != 'true' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y ccache
           ccache --set-config=max_size=2G
       - uses: actions/setup-python@v5
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_node && steps.runtime.outputs.cache-hit != 'true' }}
+        if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.build_node) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-node]'))) && steps.runtime.outputs.cache-hit != 'true' }}
         with:
           python-version: '3.13'
       - name: Optional experimental Node build
         timeout-minutes: 210
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_node && steps.runtime.outputs.cache-hit != 'true' }}
+        if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.build_node) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-node]'))) && steps.runtime.outputs.cache-hit != 'true' }}
         run: |
           set -o pipefail
           NDK_VERSION=27.3.13750724
@@ -71,21 +71,21 @@ jobs:
           CPP
           scripts/build-node-experimental.sh "$NDK" 2>&1 | tee node-build.log
       - name: Upload Node diagnostics
-        if: ${{ failure() && github.event_name == 'workflow_dispatch' && inputs.build_node }}
+        if: ${{ failure() && ((github.event_name == 'workflow_dispatch' && inputs.build_node) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-node]'))) }}
         uses: actions/upload-artifact@v4
         with:
           name: node-build-diagnostics
           path: node-build.log
           if-no-files-found: ignore
       - name: Save compiler cache
-        if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.build_node && steps.runtime.outputs.cache-hit != 'true' }}
+        if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.build_node) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-node]'))) && steps.runtime.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: ~/.cache/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
       - name: Save Android Node runtime
-        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.build_node && steps.runtime.outputs.cache-hit != 'true' }}
+        if: ${{ success() && ((github.event_name == 'workflow_dispatch' && inputs.build_node) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-node]'))) && steps.runtime.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
@@ -95,7 +95,7 @@ jobs:
             app/src/main/assets/licenses/node-LICENSE.txt
           key: ${{ steps.runtime.outputs.cache-primary-key }}
       - name: Upload standalone runtime
-        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.build_node }}
+        if: ${{ success() && ((github.event_name == 'workflow_dispatch' && inputs.build_node) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[build-node]'))) }}
         uses: actions/upload-artifact@v4
         with:
           name: VYORA-node-runtime-arm64
