@@ -6,6 +6,16 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.PixelFormat;
+import android.graphics.ColorFilter;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.text.TextUtils;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.content.res.ColorStateList;
@@ -21,7 +31,10 @@ import java.util.*;
 
 public final class MainActivity extends Activity {
     private static final int IMPORT=100, BACKUP=101, EXPORT_LOG=102;
-    private final int BG=0xff0b0d17, PANEL=0xff171a2a, FG=0xfff3f1ff, MINT=0xffae92ff, MUTED=0xffa5a8bb, BORDER=0xff303449, GREEN=0xff77e4b2, RED=0xffff9d9d;
+    private final int BG=0xff090c14, PANEL=0xff121827, FG=0xfff1f3fd, MINT=0xffa68bff, MUTED=0xffa3acc3, BORDER=0xff28324a, GREEN=0xff73f2d6, RED=0xffff9fae, FIELD=0xff0d1220;
+    private final int ACCENT_INK=0xff101021;
+    private LinearLayout bottomNav;
+    private TextView screenTitle;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private TextView status, runtime, logs, zipLabel, importStatus, cpuValue, memoryValue, uptimeValue, retryValue, activeLabel, projectCount, terminalState, processLabel;
     private CheckBox autoRestart;
@@ -46,11 +59,13 @@ public final class MainActivity extends Activity {
         boolean busy=RunnerService.busy();
         if(!loading){
             String state=busy?RunnerService.status():RunnerService.lastExit()==Integer.MIN_VALUE?"Idle":"Exit "+RunnerService.lastExit();
-            status.setText(state);status.setTextColor(busy?GREEN:RunnerService.lastExit()!=Integer.MIN_VALUE&&RunnerService.lastExit()!=0?RED:MUTED);
-            terminalState.setText(state);
+            int tone=busy?GREEN:RunnerService.lastExit()!=Integer.MIN_VALUE&&RunnerService.lastExit()!=0?RED:MUTED;
+            if(!state.contentEquals(status.getText()))status.setText(state);
+            status.setTextColor(tone);
+            terminalState.setText(state);terminalState.setTextColor(tone);
         }
         boolean ready=RunnerService.runtimeReady(MainActivity.this);
-        runtime.setText(ready?"Node.js tersedia • ARM64":"Runtime Node belum tersedia");
+        runtime.setText(ready?"●  Node.js siap  ·  ARM64":"○  Runtime belum tersedia");
         runtime.setTextColor(ready?GREEN:MUTED);
         uploadButton.setEnabled(!loading&&!busy);
         extractButton.setEnabled(pendingZip!=null&&!loading&&!busy);
@@ -79,19 +94,24 @@ public final class MainActivity extends Activity {
     private String formatUptime(long millis){
         long sec=millis/1000;return String.format(Locale.US,"%02d:%02d:%02d",sec/3600,(sec/60)%60,sec%60);
     }
-    private TextView metric(LinearLayout r,String name,String initial){
-        LinearLayout tile=column();tile.setPadding(dp(12),dp(10),dp(10),dp(10));tile.setBackground(shape(0xff101321,BORDER,12));
-        TextView caption=text(name,12,MUTED);add(tile,caption,-2);space(tile,6);
-        TextView value=text(initial,22,FG);value.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(tile,value,-2);
+    private TextView metric(LinearLayout r,String name,String initial,int color){
+        LinearLayout tile=column();tile.setPadding(dp(13),dp(12),dp(10),dp(12));tile.setBackground(shape(FIELD,BORDER,14));
+        TextView caption=text(name,11,MUTED);caption.setLetterSpacing(.035f);add(tile,caption,-2);space(tile,7);
+        TextView value=text(initial,23,color);value.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));value.setMaxLines(1);value.setAutoSizeTextTypeUniformWithConfiguration(14,23,1,android.util.TypedValue.COMPLEX_UNIT_SP);add(tile,value,32);
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(3),dp(3),dp(3),dp(3));r.addView(tile,p);
         return value;
     }
     private void showTab(int which){
         currentTab=Math.max(0,Math.min(which,2));
+        String[] labels={"Dashboard","Proyek","Terminal"};
+        screenTitle.setText(labels[currentTab]);
         for(int i=0;i<3;i++){
             screens[i].setVisibility(i==currentTab?View.VISIBLE:View.GONE);
-            tabs[i].setBackground(shape(i==currentTab?MINT:PANEL,i==currentTab?0:BORDER,10));
-            tabs[i].setTextColor(i==currentTab?0xff100b22:FG);
+            boolean selected=i==currentTab;
+            tabs[i].setBackground(touchSurface(selected?0xff25203e:BG,selected?0xff44366f:0,12));
+            tabs[i].setTextColor(selected?MINT:MUTED);
+            tabs[i].setCompoundDrawablesWithIntrinsicBounds(null,new NavIcon(i,selected?MINT:MUTED),null,null);
+            tabs[i].setSelected(selected);
         }
         if(currentTab==2){
             String current=RunnerService.console();logs.setText(current.isEmpty()?"Belum ada output. Jalankan bot dari Dashboard.":current);previousLog=current;
@@ -100,89 +120,124 @@ public final class MainActivity extends Activity {
         page.post(()->page.scrollTo(0,0));
     }
     int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
-    TextView text(String value,int size,int color){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);return t;}
+    TextView text(String value,int size,int color){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setIncludeFontPadding(true);return t;}
     LinearLayout column(){LinearLayout a=new LinearLayout(this);a.setOrientation(LinearLayout.VERTICAL);return a;}
     LinearLayout row(){LinearLayout a=new LinearLayout(this);a.setOrientation(LinearLayout.HORIZONTAL);return a;}
     void add(LinearLayout a,View v,int h){a.addView(v,new LinearLayout.LayoutParams(-1,h<0?h:dp(h)));}
     void space(LinearLayout a,int n){add(a,new View(this),n);}
     GradientDrawable shape(int fill,int stroke,int radius){GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
-    LinearLayout card(){LinearLayout v=column();v.setPadding(dp(14),dp(12),dp(14),dp(12));v.setBackground(shape(PANEL,BORDER,16));return v;}
-    void section(LinearLayout parent,String label){TextView t=text(label,15,FG);t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(parent,t,-2);space(parent,8);}
+    GradientDrawable gradient(int from,int to,int stroke,int radius){GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{from,to});d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
+    RippleDrawable touchSurface(int fill,int stroke,int radius){return new RippleDrawable(ColorStateList.valueOf(0x24ffffff),shape(fill,stroke,radius),shape(Color.WHITE,0,radius));}
+    LinearLayout card(){LinearLayout v=column();v.setPadding(dp(16),dp(15),dp(16),dp(15));v.setBackground(shape(PANEL,BORDER,18));return v;}
+    void section(LinearLayout parent,String label){TextView t=text(label,17,FG);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));add(parent,t,-2);space(parent,10);}
+    TextView tag(String label,int color,int fill){TextView t=text(label,11,color);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));t.setPadding(dp(9),dp(5),dp(9),dp(5));t.setBackground(shape(fill,0,8));return t;}
     Button button(LinearLayout r,String label,Runnable action){return button(r,label,action,false);}
-    Button button(LinearLayout r,String label,Runnable action,boolean primary){Button b=new Button(this);b.setText(label);b.setTextSize(12);b.setAllCaps(false);b.setTextColor(primary?0xff100b22:FG);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setBackground(shape(primary?MINT:0xff22263a,primary?0:BORDER,10));b.setPadding(dp(4),0,dp(4),0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);p.setMargins(dp(3),dp(3),dp(3),dp(3));r.addView(b,p);b.setOnClickListener(v->action.run());return b;}
-    EditText input(String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setTextColor(FG);e.setHintTextColor(MUTED);e.setTextSize(13);e.setPadding(dp(12),0,dp(12),0);e.setBackground(shape(0xff100d1b,BORDER,10));return e;}
+    Button button(LinearLayout r,String label,Runnable action,boolean primary){
+        Button b=new Button(this);b.setText(label);b.setTextSize(13);b.setAllCaps(false);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        boolean stop=label.equals("Stop")||label.equals("Hapus proyek");
+        int tone=primary?ACCENT_INK:stop?RED:FG;
+        b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff70798f,tone}));
+        StateListDrawable states=new StateListDrawable();states.addState(new int[]{-android.R.attr.state_enabled},shape(0xff151a28,0xff21293a,12));
+        states.addState(new int[]{},primary?new RippleDrawable(ColorStateList.valueOf(0x22000000),gradient(MINT,0xff78e4df,0,12),shape(Color.WHITE,0,12)):touchSurface(stop?0xff261a29:0xff1b2336,stop?0xff503043:BORDER,12));
+        b.setBackground(states);b.setPadding(dp(5),0,dp(5),0);b.setMinHeight(0);b.setMinimumHeight(0);b.setMinWidth(0);b.setMinimumWidth(0);b.setStateListAnimator(null);
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(50),1);p.setMargins(dp(3),dp(3),dp(3),dp(3));r.addView(b,p);b.setOnClickListener(v->action.run());return b;
+    }
+    EditText input(String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setTextColor(FG);e.setHintTextColor(MUTED);e.setTextSize(13);e.setTypeface(Typeface.MONOSPACE);e.setPadding(dp(12),0,dp(12),0);e.setBackground(shape(FIELD,BORDER,10));return e;}
+    private Button navButton(LinearLayout r,String label,int index){
+        Button b=new Button(this);b.setText(label);b.setTextSize(11);b.setAllCaps(false);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));b.setGravity(Gravity.CENTER);b.setPadding(0,dp(8),0,dp(7));b.setCompoundDrawablePadding(dp(4));b.setStateListAnimator(null);b.setMinHeight(0);b.setMinimumHeight(0);b.setMinimumWidth(0);b.setMinWidth(0);
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(61),1);p.setMargins(dp(3),0,dp(3),0);r.addView(b,p);b.setOnClickListener(v->showTab(index));return b;
+    }
+    private final class NavIcon extends Drawable{
+        private final int kind,color; private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        NavIcon(int kind,int color){this.kind=kind;this.color=color;}
+        @Override public int getIntrinsicWidth(){return dp(22);}
+        @Override public int getIntrinsicHeight(){return dp(22);}
+        @Override public void draw(Canvas c){
+            Rect b=getBounds();c.save();c.translate(b.left,b.top);c.scale(b.width()/24f,b.height()/24f);
+            paint.setColor(color);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.8f);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStrokeCap(Paint.Cap.ROUND);
+            if(kind==0){c.drawRoundRect(3,3,10,10,1.4f,1.4f,paint);c.drawRoundRect(14,3,21,10,1.4f,1.4f,paint);c.drawRoundRect(3,14,10,21,1.4f,1.4f,paint);c.drawRoundRect(14,14,21,21,1.4f,1.4f,paint);}
+            else if(kind==1){Path p=new Path();p.moveTo(3,7);p.lineTo(3,5);p.lineTo(10,5);p.lineTo(12,8);p.lineTo(21,8);p.lineTo(21,19);p.lineTo(3,19);p.close();c.drawPath(p,paint);}
+            else{c.drawRoundRect(3,4,21,20,2,2,paint);Path p=new Path();p.moveTo(7,8);p.lineTo(11,12);p.lineTo(7,16);c.drawPath(p,paint);c.drawLine(13,16,17,16,paint);}
+            c.restore();
+        }
+        @Override public void setAlpha(int alpha){paint.setAlpha(alpha);invalidateSelf();}
+        @Override public void setColorFilter(ColorFilter filter){paint.setColorFilter(filter);invalidateSelf();}
+        @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+    }
     @Override public void onCreate(Bundle state){super.onCreate(state);
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
-        page=new ScrollView(this);page.setFillViewport(true);page.setBackgroundColor(BG);
-        page.setOnApplyWindowInsetsListener((v,insets)->{
-            int top=insets.getSystemWindowInsetTop(), bottom=insets.getSystemWindowInsetBottom();
+        LinearLayout root=column();root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);
+        root.setOnApplyWindowInsetsListener((v,insets)->{
             if(Build.VERSION.SDK_INT>=30){
-                android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars());
-                android.graphics.Insets ime=insets.getInsets(android.view.WindowInsets.Type.ime());
-                top=bars.top;bottom=Math.max(bars.bottom,ime.bottom);
+                android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime=insets.getInsets(android.view.WindowInsets.Type.ime());v.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,ime.bottom));
+                if(bottomNav!=null)bottomNav.setVisibility(insets.isVisible(android.view.WindowInsets.Type.ime())?View.GONE:View.VISIBLE);
             }
-            v.setPadding(dp(16),dp(12)+top,dp(16),dp(16)+bottom);return insets;
+            return insets;
         });
-        LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));setContentView(page);
-        LinearLayout head=row();head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout head=row();head.setPadding(dp(18),dp(12),dp(18),dp(12));head.setGravity(Gravity.CENTER_VERTICAL);
         ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.runner_icon);mark.setScaleType(ImageView.ScaleType.FIT_CENTER);head.addView(mark,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        LinearLayout heading=column();heading.setPadding(dp(12),0,0,0);
-        TextView title=text("VYORA Runner",23,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(heading,title,-2);
-        runtime=text("Memeriksa runtime…",12,MUTED);add(heading,runtime,-2);
+        LinearLayout heading=column();heading.setPadding(dp(10),0,dp(5),0);
+        TextView title=text("VYORA",24,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.14f);add(heading,title,-2);
+        runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=text("v0.3.1",12,MINT);head.addView(version,new LinearLayout.LayoutParams(-2,-2));
-        add(outer,head,-2);space(outer,14);
+        TextView version=tag("RUNNER  0.4.0",MINT,0xff211c36);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
+        root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
+        screenTitle=text("Dashboard",28,FG);screenTitle.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));add(outer,screenTitle,-2);space(outer,12);
 
-        LinearLayout projectCard=card();LinearLayout projectHead=row();projectHead.setGravity(Gravity.CENTER_VERTICAL);
-        projectCount=text("Proyek",13,MUTED);projectHead.addView(projectCount,new LinearLayout.LayoutParams(0,-2,1));
-        status=text("Idle",13,MUTED);status.setTypeface(Typeface.DEFAULT,Typeface.BOLD);projectHead.addView(status,new LinearLayout.LayoutParams(-2,-2));add(projectCard,projectHead,-2);
-        projects=new Spinner(this);projects.setBackgroundTintList(ColorStateList.valueOf(MINT));add(projectCard,projects,46);
-        entry=input("Entrypoint, mis. index.js");entry.setText("index.js");add(projectCard,entry,44);
-        add(outer,projectCard,-2);space(outer,10);
+        LinearLayout projectCard=card();projectCard.setBackground(gradient(0xff211d3a,0xff101d2c,0xff40365f,20));LinearLayout projectHead=row();projectHead.setGravity(Gravity.CENTER_VERTICAL);
+        projectCount=text("Proyek • 0",12,MUTED);projectHead.addView(projectCount,new LinearLayout.LayoutParams(0,-2,1));
+        status=tag("Idle",MUTED,0xff0c1422);status.setMaxLines(2);status.setMaxWidth(dp(160));projectHead.addView(status,new LinearLayout.LayoutParams(-2,-2));add(projectCard,projectHead,-2);
+        projects=new Spinner(this,Spinner.MODE_DROPDOWN);projects.setBackgroundTintList(ColorStateList.valueOf(MINT));projects.setPopupBackgroundDrawable(shape(PANEL,BORDER,10));add(projectCard,projects,48);
+        TextView entryLabel=text("ENTRYPOINT",10,MUTED);entryLabel.setLetterSpacing(.10f);add(projectCard,entryLabel,-2);space(projectCard,4);
+        entry=input("index.js");entry.setText("index.js");add(projectCard,entry,42);
+        add(outer,projectCard,-2);space(outer,14);
+        screens=new LinearLayout[]{column(),column(),column()};for(LinearLayout screen:screens)add(outer,screen,-2);
 
-        LinearLayout nav=row();tabs=new Button[3];
-        tabs[0]=button(nav,"Dashboard",()->showTab(0));tabs[1]=button(nav,"Proyek",()->showTab(1));tabs[2]=button(nav,"Terminal",()->showTab(2));
-        add(outer,nav,-2);space(outer,10);
-        screens=new LinearLayout[]{column(),column(),column()};
-        for(LinearLayout screen:screens)add(outer,screen,-2);
-        
         LinearLayout monitor=card();section(monitor,"Monitoring bot");
-        activeLabel=text("Tidak ada proses aktif",13,MUTED);add(monitor,activeLabel,-2);space(monitor,6);
-        LinearLayout m1=row();cpuValue=metric(m1,"CPU • 1 core","—");memoryValue=metric(m1,"RAM RSS","—");add(monitor,m1,-2);
-        LinearLayout m2=row();uptimeValue=metric(m2,"Uptime","00:00:00");retryValue=metric(m2,"Restart","0/3");add(monitor,m2,-2);
-        processLabel=text("Telemetri belum tersedia",11,MUTED);space(monitor,6);add(monitor,processLabel,-2);
+        activeLabel=text("Tidak ada proses aktif",12,MUTED);add(monitor,activeLabel,-2);space(monitor,8);
+        LinearLayout m1=row();cpuValue=metric(m1,"CPU · 1 core","—",MINT);memoryValue=metric(m1,"RAM RSS","—",GREEN);add(monitor,m1,-2);
+        LinearLayout m2=row();uptimeValue=metric(m2,"Uptime","00:00:00",FG);retryValue=metric(m2,"Restart","0/3",FG);add(monitor,m2,-2);
+        processLabel=text("Telemetri belum tersedia",11,MUTED);space(monitor,7);add(monitor,processLabel,-2);
         add(screens[0],monitor,-2);space(screens[0],12);
         LinearLayout controlCard=card();section(controlCard,"Kontrol bot");
-        LinearLayout actions=row();launchButtons.add(button(actions,"NPM Install",()->run("install")));launchButtons.add(button(actions,"Start",()->run("start"),true));stopButtons.add(button(actions,"Stop",this::stop));add(controlCard,actions,-2);
-        LinearLayout actions2=row();launchButtons.add(button(actions2,"NPM Start",()->run("npmstart")));launchButtons.add(button(actions2,"Node -v",()->run("version")));add(controlCard,actions2,-2);
-        autoRestart=new CheckBox(this);autoRestart.setText("Auto restart saat Start gagal (maks. 3x)");autoRestart.setTextSize(12);autoRestart.setTextColor(FG);autoRestart.setButtonTintList(ColorStateList.valueOf(MINT));add(controlCard,autoRestart,-2);
-        TextView autoHint=text("Khusus Start langsung; tidak berlaku untuk NPM Start atau instalasi.",11,MUTED);add(controlCard,autoHint,-2);
-        add(screens[0],controlCard,-2);space(screens[0],12);
-        LinearLayout shortcuts=row();button(shortcuts,"Kelola proyek",()->showTab(1));button(shortcuts,"Buka terminal",()->showTab(2));add(screens[0],shortcuts,-2);
+        LinearLayout primaryActions=row();launchButtons.add(button(primaryActions,"▶  Start",()->run("start"),true));stopButtons.add(button(primaryActions,"Stop",this::stop));add(controlCard,primaryActions,-2);
+        LinearLayout actions=row();launchButtons.add(button(actions,"NPM Install",()->run("install")));launchButtons.add(button(actions,"NPM Start",()->run("npmstart")));launchButtons.add(button(actions,"Node -v",()->run("version")));add(controlCard,actions,-2);
+        space(controlCard,7);autoRestart=new CheckBox(this);autoRestart.setText("Auto restart saat Start gagal (maks. 3x)");autoRestart.setTextSize(12);autoRestart.setTextColor(FG);autoRestart.setButtonTintList(ColorStateList.valueOf(GREEN));add(controlCard,autoRestart,-2);
+        TextView autoHint=text("Khusus Start langsung, bukan NPM Start atau instalasi.",11,MUTED);add(controlCard,autoHint,-2);
+        add(screens[0],controlCard,-2);
 
         LinearLayout importCard=card();section(importCard,"Import proyek");
-        zipLabel=text("Belum ada ZIP dipilih",13,MUTED);zipLabel.setMaxLines(2);add(importCard,zipLabel,-2);
+        LinearLayout fileWell=column();fileWell.setBackground(shape(FIELD,0xff3b4262,14));fileWell.setPadding(dp(13),dp(12),dp(13),dp(12));
+        TextView fileLabel=text("ARSIP ZIP",10,MINT);fileLabel.setLetterSpacing(.12f);add(fileWell,fileLabel,-2);
+        zipLabel=text("Belum ada ZIP dipilih",14,FG);zipLabel.setMaxLines(3);space(fileWell,4);add(fileWell,zipLabel,-2);add(importCard,fileWell,-2);space(importCard,8);
         LinearLayout zipActions=row();uploadButton=button(zipActions,"Pilih ZIP",this::pickZip);extractButton=button(zipActions,"Extract / Unzip",this::extractZip,true);extractButton.setEnabled(false);add(importCard,zipActions,-2);
-        LinearLayout recoveryActions=row();recoverButton=button(recoveryActions,"Pulihkan data backup",this::recoverBackup);recoverButton.setEnabled(false);add(importCard,recoveryActions,-2);
-        importProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);importProgress.setIndeterminate(true);importProgress.setIndeterminateTintList(ColorStateList.valueOf(MINT));importProgress.setVisibility(View.GONE);add(importCard,importProgress,8);
-        importStatus=text("ZIP akan diekstrak ke penyimpanan privat aplikasi.",12,MUTED);add(importCard,importStatus,-2);
+        importProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);importProgress.setIndeterminate(true);importProgress.setIndeterminateTintList(ColorStateList.valueOf(GREEN));importProgress.setVisibility(View.GONE);add(importCard,importProgress,8);
+        importStatus=text("ZIP akan diekstrak ke penyimpanan privat aplikasi.",12,MUTED);space(importCard,6);add(importCard,importStatus,-2);
+        LinearLayout recoveryActions=row();recoverButton=button(recoveryActions,"Pulihkan data backup",this::recoverBackup);recoverButton.setEnabled(false);space(importCard,8);add(importCard,recoveryActions,-2);
         add(screens[1],importCard,-2);space(screens[1],12);
-        LinearLayout projectTools=card();section(projectTools,"Kelola proyek terpilih");
+        LinearLayout projectTools=card();section(projectTools,"Kelola proyek");
         LinearLayout fileActions=row();button(fileActions,"File manager",this::files);button(fileActions,"Backup ZIP",this::pickBackup);add(projectTools,fileActions,-2);
         LinearLayout manageActions=row();button(manageActions,"Ganti nama",this::renameProject);button(manageActions,"Hapus proyek",this::deleteProject);add(projectTools,manageActions,-2);
         add(screens[1],projectTools,-2);
 
-        LinearLayout terminalCard=card();LinearLayout statusRow=row();statusRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView terminalTitle=text("Terminal",16,FG);terminalTitle.setTypeface(Typeface.DEFAULT,Typeface.BOLD);statusRow.addView(terminalTitle,new LinearLayout.LayoutParams(0,dp(34),1));
-        terminalState=text("Idle",12,GREEN);statusRow.addView(terminalState,new LinearLayout.LayoutParams(-2,dp(34)));add(terminalCard,statusRow,-2);
-        consoleScroll=new ScrollView(this);consoleScroll.setBackground(shape(0xff080a11,0,10));consoleScroll.setFillViewport(true);
-        logs=text("Belum ada output. Jalankan bot dari Dashboard.",12,GREEN);logs.setTypeface(Typeface.MONOSPACE);logs.setTextIsSelectable(true);logs.setPadding(dp(12),dp(12),dp(12),dp(12));consoleScroll.addView(logs);
-        add(terminalCard,consoleScroll,Math.max(300,Math.min(520,getResources().getConfiguration().screenHeightDp-330)));
+        LinearLayout terminalCard=card();terminalCard.setPadding(dp(12),dp(10),dp(12),dp(12));LinearLayout statusRow=row();statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView terminalTitle=text(">_  Console",16,FG);terminalTitle.setTypeface(Typeface.MONOSPACE);statusRow.addView(terminalTitle,new LinearLayout.LayoutParams(0,dp(36),1));terminalTitle.setGravity(Gravity.CENTER_VERTICAL);
+        terminalState=tag("Idle",GREEN,0xff0c1422);terminalState.setMaxWidth(dp(150));statusRow.addView(terminalState,new LinearLayout.LayoutParams(-2,-2));add(terminalCard,statusRow,-2);space(terminalCard,5);
+        consoleScroll=new ScrollView(this);consoleScroll.setBackground(shape(0xff080b12,0xff26344c,12));consoleScroll.setFillViewport(true);
+        logs=text("Belum ada output. Jalankan bot dari Dashboard.",12,GREEN);logs.setTypeface(Typeface.MONOSPACE);logs.setTextIsSelectable(true);logs.setPadding(dp(12),dp(12),dp(12),dp(12));logs.setLineSpacing(dp(2),1f);consoleScroll.addView(logs);
+        add(terminalCard,consoleScroll,Math.max(270,Math.min(520,getResources().getConfiguration().screenHeightDp-325)));
         consoleScroll.setOnTouchListener((v,event)->{int a=event.getActionMasked();v.getParent().requestDisallowInterceptTouchEvent(a!=MotionEvent.ACTION_UP&&a!=MotionEvent.ACTION_CANCEL);return false;});
-        space(terminalCard,8);LinearLayout io=row();stdin=input("Input console / pairing");io.addView(stdin,new LinearLayout.LayoutParams(0,dp(48),3));button(io,"Kirim",()->{RunnerService.input(stdin.getText().toString());stdin.setText("");},true);add(terminalCard,io,-2);
+        space(terminalCard,8);LinearLayout io=row();stdin=input("Input console / pairing");io.addView(stdin,new LinearLayout.LayoutParams(0,dp(56),3));button(io,"Kirim",()->{RunnerService.input(stdin.getText().toString());stdin.setText("");},true);add(terminalCard,io,-2);
         LinearLayout logActions=row();button(logActions,"Simpan log",this::pickLog);button(logActions,"Clear",()->{RunnerService.clear();logs.setText("Log dikosongkan.");});stopButtons.add(button(logActions,"Stop",this::stop));add(terminalCard,logActions,-2);
         add(screens[2],terminalCard,-2);
+        bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
+        LinearLayout nav=row();nav.setPadding(dp(12),dp(6),dp(12),dp(7));tabs=new Button[3];tabs[0]=navButton(nav,"Dashboard",0);tabs[1]=navButton(nav,"Proyek",1);tabs[2]=navButton(nav,"Terminal",2);add(bottomNav,nav,-2);add(root,bottomNav,-2);setContentView(root);
+        root.requestFocus();root.requestApplyInsets();
         if(state!=null&&state.getString("zipUri")!=null){pendingZip=Uri.parse(state.getString("zipUri"));pendingName=state.getString("zipName","bot.zip");zipLabel.setText(pendingName);}
         projects.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){if(pos>=0&&pos<names.length){guessEntry(names[pos]);getPreferences(MODE_PRIVATE).edit().putString("selectedProject",names[pos]).apply();}}});
         String preferred=RunnerService.busy()?RunnerService.activeProject():getPreferences(MODE_PRIVATE).getString("selectedProject",null);
@@ -200,7 +255,11 @@ public final class MainActivity extends Activity {
         File[] folders=ProjectFiles.root(this).listFiles(f->f.isDirectory()&&!Files.isSymbolicLink(f.toPath())&&!f.getName().startsWith(".")&&new File(f,"package.json").isFile());
         if(folders==null)folders=new File[0];Arrays.sort(folders,Comparator.comparing(File::getName));
         projectCount.setText("Proyek • "+folders.length);names=new String[folders.length];for(int x=0;x<folders.length;x++)names[x]=folders[x].getName();
-        ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names);projects.setAdapter(a);
+        ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names){
+            private TextView item(int position,boolean dropdown){TextView v=text(getItem(position),dropdown?14:16,FG);v.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));v.setPadding(dp(6),dp(12),dp(22),dp(12));v.setGravity(Gravity.CENTER_VERTICAL);v.setMaxLines(dropdown?3:1);if(!dropdown)v.setEllipsize(TextUtils.TruncateAt.END);return v;}
+            @Override public View getView(int position,View convertView,android.view.ViewGroup parent){return item(position,false);}
+            @Override public View getDropDownView(int position,View convertView,android.view.ViewGroup parent){return item(position,true);}
+        };projects.setAdapter(a);
         if(select!=null)for(int x=0;x<names.length;x++)if(names[x].equals(select)){projects.setSelection(x);break;}
     }
     String selected(){int i=projects.getSelectedItemPosition();return i>=0&&i<names.length?names[i]:null;}
