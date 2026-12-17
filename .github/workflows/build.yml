@@ -31,8 +31,27 @@ jobs:
       - name: Optional experimental Node build
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_node }}
         run: |
-          sdkmanager 'ndk;26.3.11579264'
-          scripts/build-node-experimental.sh "$ANDROID_HOME/ndk/26.3.11579264"
+          set -o pipefail
+          NDK_VERSION=27.3.13750724
+          sdkmanager "ndk;$NDK_VERSION"
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"
+          "$CXX" --version
+          # Fail early if Clang lacks CWG2518 support (V8's Handle<T> assertion).
+          "$CXX" -std=c++17 -x c++ -fsyntax-only - <<'CPP'
+          template<class T> void probe() {
+            if constexpr (sizeof(T) > 0) {} else { static_assert(false, "CWG2518"); }
+          }
+          int main() { probe<int>(); }
+          CPP
+          scripts/build-node-experimental.sh "$NDK" 2>&1 | tee node-build.log
+      - name: Upload Node diagnostics
+        if: ${{ failure() && github.event_name == 'workflow_dispatch' && inputs.build_node }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-build-diagnostics
+          path: node-build.log
+          if-no-files-found: ignore
       - name: Check runtime files
         run: |
           if test -f app/src/main/jniLibs/arm64-v8a/libnode_exec.so; then
