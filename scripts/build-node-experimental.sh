@@ -116,7 +116,9 @@ fi
 ) &
 heartbeat=$!
 trap 'kill "$heartbeat" 2>/dev/null || true; rm -rf "$WORK"' EXIT
-make -j"${BUILD_JOBS:-2}" "${make_args[@]}"
+# Build only the Node executable and its dependencies. GYP's default all
+# target also builds cctest, whose aligned_alloc call is unavailable at API 26.
+make -C out BUILDTYPE=Release -j"${BUILD_JOBS:-2}" "${make_args[@]}" node
 if command -v ccache >/dev/null 2>&1; then ccache --show-stats; fi
 test -x out/Release/node
 test -f deps/npm/bin/npm-cli.js
