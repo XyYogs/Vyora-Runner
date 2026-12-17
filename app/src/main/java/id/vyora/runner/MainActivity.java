@@ -39,6 +39,7 @@ public final class MainActivity extends Activity {
     private final int SUCCESS=0xff86e2ca;
     private TextView greeting,heroStatus;
     private LinearLayout importProgressRow;
+    private PanelMode panelMode;
     private LinearLayout projectCard,header,terminalHost;
     private TextView terminalProject,projectStats,dependencyStats,emptyProject,graphStatus,fontLabel,entryLabel;
     private Button fullButton,refreshStats;
@@ -95,7 +96,8 @@ public final class MainActivity extends Activity {
         recoverButton.setEnabled(pendingZip!=null&&!loading&&!busy);
         projects.setEnabled(!loading&&!busy);
         autoRestart.setEnabled(!loading&&!busy);
-        for(Button b:launchButtons)b.setEnabled(!loading&&!busy&&ready&&selected()!=null);
+        for(Button b:launchButtons)b.setEnabled(!loading&&!busy&&ready&&selected()!=null&&(panelMode==null||!panelMode.locked()));
+        if(panelMode!=null)panelMode.tick(currentTab==4);
         for(Button b:stopButtons)b.setEnabled(busy);
         for(Button b:manageButtons)b.setEnabled(!loading&&!busy&&selected()!=null);
         refreshStats.setEnabled(!loading&&selected()!=null);
@@ -133,14 +135,14 @@ public final class MainActivity extends Activity {
     }
     private void showTab(int which){
         if(which!=2)fullscreen=false;
-        currentTab=Math.max(0,Math.min(which,3));
-        String[] labels={"Dashboard","Proyek","Terminal","Settings"};
+        currentTab=Math.max(0,Math.min(which,4));
+        String[] labels={"Dashboard","Proyek","Terminal","Settings","Panel"};
         page.setVisibility(currentTab==2?View.GONE:View.VISIBLE);
         terminalHost.setVisibility(currentTab==2?View.VISIBLE:View.GONE);
         projectCard.setVisibility(currentTab<2?View.VISIBLE:View.GONE);
         applyFullscreen();
         screenTitle.setText(labels[currentTab]);
-        for(int i=0;i<4;i++){
+        for(int i=0;i<5;i++){
             screens[i].setVisibility(i==currentTab?View.VISIBLE:View.GONE);
             boolean selected=i==currentTab;
             tabs[i].setBackground(touchSurface(selected?0xff392355:BG,selected?0xff704ca1:0,12));
@@ -153,6 +155,7 @@ public final class MainActivity extends Activity {
             consoleScroll.post(()->consoleScroll.fullScroll(View.FOCUS_DOWN));
         }
         if(currentTab==1)scanProject();
+        if(currentTab==4&&panelMode!=null)panelMode.tick(true);
         page.post(()->page.scrollTo(0,0));
     }
     private String greetingText(){
@@ -182,6 +185,125 @@ public final class MainActivity extends Activity {
             if(isShown())postInvalidateDelayed(55);
         }
     }
+    /** Remote panel session. No credential persistence; local process and authenticated remote mode are mutually exclusive. */
+    private final class PanelMode {
+        private final ExecutorService worker=Executors.newSingleThreadExecutor();
+        private EditText domain,key,id;
+        private TextView connection,serverName,serverState,cpu,ram,disk,panelUptime,message;
+        private Button connect,disconnect,refresh,start,stop,restart;
+        private PanelClient client;private PanelClient.Details details;private PanelClient.Stats stats;
+        private boolean pending=false,powerPending=false,destroyed=false;
+        private int generation=0;private long nextPoll=0;
+        PanelMode(LinearLayout screen){
+            LinearLayout setup=card();section(setup,"Koneksi Pterodactyl");
+            add(setup,text("Kelola server panel melalui Client API. Mode lokal tetap terpisah.",12,MUTED),-2);space(setup,12);
+            domain=input("https://panel.example.com");domain.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);domain.setSaveEnabled(false);
+            add(setup,text("Domain panel (HTTPS)",12,FG),-2);space(setup,5);add(setup,domain,48);space(setup,10);
+            key=input("Client API Key");key.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);key.setTypeface(Typeface.MONOSPACE);
+            key.setSaveEnabled(false);key.setFreezesText(false);key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            add(setup,text("Client API Key · API Credentials",12,FG),-2);space(setup,5);add(setup,key,48);space(setup,10);
+            id=input("1a7ce997");id.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);id.setSaveEnabled(false);
+            add(setup,text("Server ID / identifier",12,FG),-2);space(setup,5);add(setup,id,48);
+            space(setup,8);add(setup,text("Key hanya digunakan untuk sesi aplikasi ini. Jangan bagikan key atau jalankan SC yang tidak dipercaya.",11,MUTED),-2);
+            LinearLayout actions=row();connect=button(actions,"Hubungkan",this::connect,true);disconnect=button(actions,"Putuskan",this::disconnect);add(setup,actions,-2);
+            connection=text("Belum terhubung",13,MUTED);space(setup,5);add(setup,connection,-2);add(screen,setup,-2);space(screen,12);
+            LinearLayout monitor=card();section(monitor,"Server remote");
+            serverName=text("—",18,FG);serverName.setTypeface(Typeface.DEFAULT,Typeface.BOLD);serverName.setMaxLines(3);add(monitor,serverName,-2);
+            serverState=text("Status belum tersedia",12,MUTED);add(monitor,serverState,-2);space(monitor,8);
+            LinearLayout a=row();cpu=metric(a,"CPU · %","—",MINT);ram=metric(a,"RAM","—",GREEN);add(monitor,a,-2);
+            LinearLayout b=row();disk=metric(b,"Disk","—",GREEN);panelUptime=metric(b,"Uptime","—",FG);add(monitor,b,-2);
+            LinearLayout reload=row();refresh=button(reload,"Perbarui status",()->query(false));add(monitor,reload,-2);
+            message=text("Hubungkan server untuk melihat status.",12,MUTED);space(monitor,5);add(monitor,message,-2);add(screen,monitor,-2);space(screen,12);
+            LinearLayout controls=card();section(controls,"Kontrol server panel");
+            LinearLayout row=row();start=button(row,"Start",()->confirm("start"),true);stop=button(row,"Stop",()->confirm("stop"));restart=button(row,"Restart",()->confirm("restart"));add(controls,row,-2);
+            add(controls,text("Aksi ini mengubah keadaan server hosting, bukan proses Node lokal. Izin API server tetap berlaku.",11,MUTED),-2);
+            add(screen,controls,-2);render();
+        }
+        boolean locked(){return client!=null||pending;}
+        private void render(){
+            boolean linked=client!=null&&details!=null;
+            domain.setEnabled(client==null&&!pending);key.setEnabled(client==null&&!pending);id.setEnabled(client==null&&!pending);
+            connect.setEnabled(client==null&&!pending&&!RunnerService.busy()&&!loading);
+            disconnect.setEnabled(client!=null&&!powerPending);refresh.setEnabled(linked&&!pending);
+            start.setEnabled(can("start"));stop.setEnabled(can("stop"));restart.setEnabled(can("restart"));
+            if(details==null){serverName.setText("—");}else serverName.setText(details.name+" · "+details.id);
+            if(stats==null){serverState.setText("Status belum tersedia");serverState.setTextColor(MUTED);cpu.setText("—");ram.setText("—");disk.setText("—");panelUptime.setText("—");}
+            else{
+                serverState.setText(stats.suspended?"Suspended":stats.state);serverState.setTextColor("running".equals(stats.state)&&!stats.suspended?SUCCESS:MUTED);
+                cpu.setText(Double.isFinite(stats.cpu)&&stats.cpu>=0?String.format(Locale.US,"%.1f%%",stats.cpu):"—");
+                ram.setText(bytes(stats.memory));disk.setText(bytes(stats.disk));panelUptime.setText(stats.uptime<0?"—":formatUptime(stats.uptime));
+            }
+        }
+        private String bytes(long b){return b<0?"—":b>=1073741824L?String.format(Locale.US,"%.2f GB",b/1073741824.0):String.format(Locale.US,"%.1f MB",b/1048576.0);}
+        private boolean can(String signal){
+            if(client==null||details==null||stats==null||pending||stats.suspended||!details.allows(signal))return false;
+            return signal.equals("start")?"offline".equals(stats.state):"running".equals(stats.state);
+        }
+        private void connect(){
+            if(locked()||RunnerService.busy()||loading){toast("Stop mode lokal atau tunggu proses terlebih dahulu.");return;}
+            PanelClient c;
+            try{c=new PanelClient(new PanelEndpoint(domain.getText().toString(),id.getText().toString()),key.getText().toString());}
+            catch(IllegalArgumentException e){connection.setText(e.getMessage());connection.setTextColor(RED);return;}
+            // Never persist or echo the key. Clear the input as soon as a session begins.
+            key.setText("");client=c;details=null;stats=null;pending=true;int ticket=++generation;
+            connection.setText("Menghubungkan…");connection.setTextColor(MINT);message.setText("Memeriksa akses server…");render();
+            worker.submit(()->{
+                try{
+                    PanelClient.Details d=c.details();
+                    PanelClient.Stats st=null;String note="Koneksi terverifikasi.";
+                    try{st=c.stats();}catch(Exception e){note="Server ditemukan; resource belum tersedia: "+PanelClient.friendly(e);}
+                    final PanelClient.Stats readyStats=st;final String result=note;
+                    runOnUiThread(()->{if(!valid(ticket,c))return;details=d;stats=readyStats;pending=false;nextPoll=SystemClock.elapsedRealtime()+15000;
+                        connection.setText("Terhubung · "+c.endpoint.origin);connection.setTextColor(SUCCESS);message.setText(result);render();});
+                }catch(Exception e){String error=PanelClient.friendly(e);runOnUiThread(()->{if(!valid(ticket,c))return;c.close();client=null;pending=false;details=null;stats=null;connection.setText(error);connection.setTextColor(RED);message.setText("Koneksi belum terbentuk.");render();});}
+            });
+        }
+        private boolean valid(int ticket,PanelClient c){return !destroyed&&!isDestroyed()&&ticket==generation&&client==c;}
+        void tick(boolean visible){
+            if(destroyed)return;
+            render();
+            if(visible&&client!=null&&details!=null&&!pending&&SystemClock.elapsedRealtime()>=nextPoll)query(true);
+        }
+        private void query(boolean automatic){
+            if(client==null||details==null||pending||destroyed)return;
+            PanelClient c=client;int ticket=generation;pending=true;render();
+            if(!automatic)message.setText("Memperbarui resource server…");
+            worker.submit(()->{
+                try{
+                    PanelClient.Stats st=c.stats();
+                    runOnUiThread(()->{if(!valid(ticket,c))return;stats=st;pending=false;nextPoll=SystemClock.elapsedRealtime()+15000;
+                        connection.setText("Terhubung · "+c.endpoint.origin);connection.setTextColor(SUCCESS);message.setText("Resource diperbarui dari panel.");render();});
+                }catch(Exception e){String err=PanelClient.friendly(e);int code=e instanceof PanelClient.HttpError?((PanelClient.HttpError)e).status:0;
+                    runOnUiThread(()->{if(!valid(ticket,c))return;stats=null;pending=false;nextPoll=SystemClock.elapsedRealtime()+60000;
+                        connection.setText("Koneksi perlu diperiksa");connection.setTextColor(RED);message.setText(err);if(code==401||code==403){c.close();client=null;details=null;connection.setText("Akses panel ditolak");}render();});
+                }
+            });
+        }
+        private void confirm(String signal){
+            if(!can(signal))return;
+            final PanelClient c=client;
+            new AlertDialog.Builder(MainActivity.this).setTitle(signal.substring(0,1).toUpperCase(Locale.ROOT)+signal.substring(1)+" server?")
+                .setMessage("Jalankan "+signal+" pada "+details.name+" ("+details.id+") di "+c.endpoint.origin+"?")
+                .setNegativeButton("Batal",null).setPositiveButton("Lanjut",(d,w)->{if(client==c&&can(signal))power(signal);else toast("Status atau sesi panel sudah berubah.");}).show();
+        }
+        private void power(String signal){
+            if(!can(signal))return;
+            PanelClient c=client;int ticket=generation;pending=true;powerPending=true;stats=null;message.setText("Mengirim "+signal+" ke panel…");render();
+            worker.submit(()->{
+                String note;try{c.power(signal);note="Perintah "+signal+" diterima panel. Status aktual akan diperbarui.";}
+                catch(Exception e){note=PanelClient.friendly(e)+" · Hasil aksi belum dipastikan. Perbarui status sebelum mengulang.";}
+                final String result=note;
+                runOnUiThread(()->{if(!valid(ticket,c))return;pending=false;powerPending=false;message.setText(result);nextPoll=SystemClock.elapsedRealtime()+3500;render();});
+            });
+        }
+        private void disconnect(){
+            if(powerPending)return;
+            generation++;if(client!=null)client.close();client=null;details=null;stats=null;pending=false;key.setText("");
+            connection.setText("Koneksi diputus · server tetap berjalan sesuai statusnya");connection.setTextColor(MUTED);message.setText("Hubungkan lagi dengan Client API Key.");render();
+        }
+        void destroy(){destroyed=true;generation++;if(client!=null)client.close();client=null;worker.shutdownNow();}
+    }
+
     private void applyFullscreen(){
         header.setVisibility(fullscreen?View.GONE:View.VISIBLE);
         bottomNav.setVisibility(fullscreen||imeVisible?View.GONE:View.VISIBLE);
@@ -294,6 +416,7 @@ public final class MainActivity extends Activity {
             if(kind==0){c.drawRoundRect(3,3,10,10,1.4f,1.4f,paint);c.drawRoundRect(14,3,21,10,1.4f,1.4f,paint);c.drawRoundRect(3,14,10,21,1.4f,1.4f,paint);c.drawRoundRect(14,14,21,21,1.4f,1.4f,paint);}
             else if(kind==1){Path p=new Path();p.moveTo(3,7);p.lineTo(3,5);p.lineTo(10,5);p.lineTo(12,8);p.lineTo(21,8);p.lineTo(21,19);p.lineTo(3,19);p.close();c.drawPath(p,paint);}
             else if(kind==2){c.drawRoundRect(3,4,21,20,2,2,paint);Path p=new Path();p.moveTo(7,8);p.lineTo(11,12);p.lineTo(7,16);c.drawPath(p,paint);c.drawLine(13,16,17,16,paint);}
+            else if(kind==4){c.drawRoundRect(3,4,21,10,1.5f,1.5f,paint);c.drawRoundRect(3,14,21,20,1.5f,1.5f,paint);c.drawCircle(7,7,0.8f,paint);c.drawCircle(7,17,0.8f,paint);c.drawLine(12,7,17,7,paint);c.drawLine(12,17,17,17,paint);}
             else{c.drawCircle(12,12,3,paint);c.drawCircle(12,12,8,paint);for(int i=0;i<8;i++){double a=Math.PI*i/4;c.drawLine(12+(float)Math.cos(a)*8,12+(float)Math.sin(a)*8,12+(float)Math.cos(a)*10.5f,12+(float)Math.sin(a)*10.5f,paint);}}
             c.restore();
         }
@@ -324,7 +447,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA",24,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.14f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("RUNNER  0.6.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("RUNNER  0.7.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -338,7 +461,7 @@ public final class MainActivity extends Activity {
         entryLabel=text("ENTRYPOINT",10,MUTED);entryLabel.setLetterSpacing(.10f);add(projectCard,entryLabel,-2);space(projectCard,4);
         entry=input("index.js");entry.setText("index.js");add(projectCard,entry,42);
         add(outer,projectCard,-2);space(outer,14);
-        screens=new LinearLayout[]{column(),column(),column(),column()};for(int i=0;i<screens.length;i++)if(i!=2)add(outer,screens[i],-2);
+        screens=new LinearLayout[]{column(),column(),column(),column(),column()};for(int i=0;i<screens.length;i++)if(i!=2)add(outer,screens[i],-2);
 
         LinearLayout hero=card();hero.setBackground(gradient(0xff392153,0xff21142f,0xff65418b,20));hero.setPadding(dp(14),dp(12),dp(12),dp(12));
         LinearLayout heroRow=row();heroRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -420,12 +543,13 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.6.0 · Royal Violet Edition · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.7.0 · Royal Violet Edition · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.6.0",14,FG),-2);add(about,text("Karakter Vyora · Tema royal violet dan silver lilac · Sapaan dinamis · Animasi loading",12,MUTED),-2);
+        add(about,text("Changelog 0.7.0",14,FG),-2);add(about,text("Mode Panel Pterodactyl · Monitoring server remote · Kontrol Start, Stop, Restart",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
+        panelMode=new PanelMode(screens[4]);
         bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
-        LinearLayout nav=row();nav.setPadding(dp(12),dp(6),dp(12),dp(7));tabs=new Button[4];tabs[0]=navButton(nav,"Dashboard",0);tabs[1]=navButton(nav,"Proyek",1);tabs[2]=navButton(nav,"Terminal",2);tabs[3]=navButton(nav,"Settings",3);add(bottomNav,nav,-2);add(root,bottomNav,-2);setContentView(root);
+        LinearLayout nav=row();nav.setPadding(dp(12),dp(6),dp(12),dp(7));tabs=new Button[5];tabs[0]=navButton(nav,"Dashboard",0);tabs[1]=navButton(nav,"Proyek",1);tabs[2]=navButton(nav,"Terminal",2);tabs[4]=navButton(nav,"Panel",4);tabs[3]=navButton(nav,"Settings",3);add(bottomNav,nav,-2);add(root,bottomNav,-2);setContentView(root);
         root.requestFocus();root.requestApplyInsets();
         if(state!=null&&state.getString("zipUri")!=null){pendingZip=Uri.parse(state.getString("zipUri"));pendingName=state.getString("zipName","bot.zip");zipLabel.setText(pendingName);}
         projects.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){if(pos>=0&&pos<names.length){guessEntry(names[pos]);getPreferences(MODE_PRIVATE).edit().putString("selectedProject",names[pos]).apply();if(currentTab==1)scanProject();}}});
@@ -439,7 +563,7 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},10);
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",currentTab);out.putBoolean("fullscreen",fullscreen);out.putString("backupName",backupName);out.putBoolean("autoRestart",autoRestart.isChecked());if(pendingZip!=null){out.putString("zipUri",pendingZip.toString());out.putString("zipName",pendingName);}}
-    @Override protected void onDestroy(){if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
+    @Override protected void onDestroy(){if(panelMode!=null)panelMode.destroy();if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
     @Override protected void onStart(){super.onStart();handler.post(refresh);}
     @Override protected void onStop(){handler.removeCallbacks(refresh);super.onStop();}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
@@ -655,9 +779,9 @@ public final class MainActivity extends Activity {
         },"vyora-finish").start();
     }
     void endImport(String message){loading=false;if(isDestroyed())return;importProgress.setVisibility(View.GONE);importStatus.setText(message);uploadButton.setEnabled(!RunnerService.busy());extractButton.setEnabled(pendingZip!=null&&!RunnerService.busy());if(currentTab==1)scanProject();}
-    void run(String operation){if(loading||RunnerService.busy()){toast("Proses lain masih aktif");return;}String name=selected();if(name==null){toast("Import ZIP dulu");return;}if(!RunnerService.runtimeReady(this)){toast("Runtime Node belum dipaketkan");return;}
+    void run(String operation){if(panelMode!=null&&panelMode.locked()){toast("Putuskan koneksi Panel sebelum menjalankan mode lokal.");return;}if(loading||RunnerService.busy()){toast("Proses lain masih aktif");return;}String name=selected();if(name==null){toast("Import ZIP dulu");return;}if(!RunnerService.runtimeReady(this)){toast("Runtime Node belum dipaketkan");return;}
         final String commandEntry=entry.getText().toString();final boolean auto=autoRestart.isChecked()&&operation.equals("start");
-        Runnable launch=()->{if(loading||RunnerService.busy()){toast("Proses lain masih aktif");return;}
+        Runnable launch=()->{if(panelMode!=null&&panelMode.locked()){toast("Putuskan koneksi Panel dahulu.");return;}if(loading||RunnerService.busy()){toast("Proses lain masih aktif");return;}
             Intent i=new Intent(this,RunnerService.class).setAction(RunnerService.ACTION_RUN).putExtra("project",name).putExtra("operation",operation).putExtra("entry",commandEntry).putExtra("autoRestart",auto);
             startForegroundService(i);showTab(2);
         };
