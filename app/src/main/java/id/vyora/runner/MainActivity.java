@@ -31,7 +31,7 @@ public final class MainActivity extends Activity {
     private final List<Button> launchButtons=new ArrayList<>(),stopButtons=new ArrayList<>();
     private int currentTab=0;
     private String pendingLog;
-    private Button uploadButton, extractButton;
+    private Button uploadButton, extractButton, recoverButton;
     private ProgressBar importProgress;
     private Uri pendingZip;
     private String pendingName;
@@ -54,6 +54,7 @@ public final class MainActivity extends Activity {
         runtime.setTextColor(ready?GREEN:MUTED);
         uploadButton.setEnabled(!loading&&!busy);
         extractButton.setEnabled(pendingZip!=null&&!loading&&!busy);
+        recoverButton.setEnabled(pendingZip!=null&&!loading&&!busy);
         projects.setEnabled(!loading&&!busy);
         autoRestart.setEnabled(!loading&&!busy);
         for(Button b:launchButtons)b.setEnabled(!loading&&!busy&&ready&&selected()!=null);
@@ -130,7 +131,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA Runner",23,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",12,MUTED);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=text("v0.3.0",12,MINT);head.addView(version,new LinearLayout.LayoutParams(-2,-2));
+        TextView version=text("v0.3.1",12,MINT);head.addView(version,new LinearLayout.LayoutParams(-2,-2));
         add(outer,head,-2);space(outer,14);
 
         LinearLayout projectCard=card();LinearLayout projectHead=row();projectHead.setGravity(Gravity.CENTER_VERTICAL);
@@ -163,6 +164,7 @@ public final class MainActivity extends Activity {
         LinearLayout importCard=card();section(importCard,"Import proyek");
         zipLabel=text("Belum ada ZIP dipilih",13,MUTED);zipLabel.setMaxLines(2);add(importCard,zipLabel,-2);
         LinearLayout zipActions=row();uploadButton=button(zipActions,"Pilih ZIP",this::pickZip);extractButton=button(zipActions,"Extract / Unzip",this::extractZip,true);extractButton.setEnabled(false);add(importCard,zipActions,-2);
+        LinearLayout recoveryActions=row();recoverButton=button(recoveryActions,"Pulihkan data backup",this::recoverBackup);recoverButton.setEnabled(false);add(importCard,recoveryActions,-2);
         importProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);importProgress.setIndeterminate(true);importProgress.setIndeterminateTintList(ColorStateList.valueOf(MINT));importProgress.setVisibility(View.GONE);add(importCard,importProgress,8);
         importStatus=text("ZIP akan diekstrak ke penyimpanan privat aplikasi.",12,MUTED);add(importCard,importStatus,-2);
         add(screens[1],importCard,-2);space(screens[1],12);
@@ -270,9 +272,90 @@ public final class MainActivity extends Activity {
         }
         else if(request==BACKUP){
             if(loading||RunnerService.busy()){toast("Hentikan proses dahulu");return;}
-            loading=true;String n=backupName;
-            new Thread(()->{try(OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null)throw new IOException("Tujuan tidak bisa ditulis");ProjectFiles.backup(ProjectFiles.safe(ProjectFiles.root(this),n),out);runOnUiThread(()->toast("Backup selesai"));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}finally{runOnUiThread(()->loading=false);}}).start();
+            if(backupName==null){toast("Pilih proyek dan ulangi backup");return;}
+            verifiedBackup(uri,backupName);
         }
+    }
+    private void progress(String phase,int entries,long bytes){
+        runOnUiThread(()->{if(!isDestroyed())importStatus.setText(String.format(Locale.US,"%s: %,d file • %.1f MB",phase,entries,bytes/1048576.0));});
+    }
+    private void verifiedBackup(Uri uri,String name){
+        loading=true;showTab(1);importProgress.setVisibility(View.VISIBLE);importStatus.setText("Menyiapkan backup privat…");
+        new Thread(()->{
+            File temp=null;
+            try{
+                temp=File.createTempFile("vyora-export-",".zip",getCacheDir());
+                try(OutputStream out=new FileOutputStream(temp)){
+                    ProjectFiles.backup(ProjectFiles.safe(ProjectFiles.root(this),name),out,(count,bytes)->progress("Membuat ZIP",count,bytes));
+                }
+                ZipIntegrity.Stats stats=ZipIntegrity.verify(temp,(count,bytes)->progress("Validasi CRC",count,bytes));
+                byte[] expected;
+                try(InputStream in=new FileInputStream(temp);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new IOException("Tujuan tidak bisa ditulis");
+                    expected=ZipIntegrity.copyDigest(in,out,(count,bytes)->progress("Menulis backup",stats.entries,bytes));
+                }
+                byte[] actual;
+                try(InputStream in=getContentResolver().openInputStream(uri)){
+                    if(in==null)throw new IOException("Backup tidak dapat dibaca ulang");
+                    actual=ZipIntegrity.copyDigest(in,null,(count,bytes)->progress("Verifikasi hasil ekspor",stats.entries,bytes));
+                }
+                if(!java.security.MessageDigest.isEqual(expected,actual))throw new IOException("Isi backup hasil ekspor berbeda dari arsip asli");
+                long size=temp.length();
+                runOnUiThread(()->{endImport(String.format(Locale.US,"Backup terverifikasi: %,d file • %.1f MB",stats.entries,size/1048576.0));toast("Backup selesai dan terverifikasi");});
+            }catch(Exception e){
+                runOnUiThread(()->{endImport("Backup belum terverifikasi: "+e.getMessage());toast("Jangan hapus proyek atau uninstall. Ulangi backup.");});
+            }finally{if(temp!=null)temp.delete();}
+        },"vyora-verified-backup").start();
+    }
+    private int countFiles(File dir){
+        if(!dir.exists())return 0;if(dir.isFile())return 1;
+        File[] children=dir.listFiles();int n=0;if(children!=null)for(File child:children)n+=countFiles(child);return n;
+    }
+    void recoverBackup(){
+        if(loading||RunnerService.busy()){toast("Stop bot sebelum pemulihan");return;}
+        if(pendingZip==null){toast("Pilih ZIP backup yang rusak");return;}
+        final String baseName=selected();if(baseName==null){toast("Import SC original Android Edition terlebih dahulu, tanpa menjalankan bot.");return;}
+        final Uri backup=pendingZip;
+        try{
+            File base=selectedRoot();
+            if(new File(base,"session/creds.json").isFile())throw new IOException("Pilih SC original yang belum pairing (proyek baru), bukan bot aktif.");
+            if(!new File(base,"index.js").isFile()||!new File(base,"database").isDirectory())throw new IOException("Pilih source VYORA MD Android Edition yang bersih.");
+        }catch(Exception e){toast(e.getMessage());return;}
+        new AlertDialog.Builder(this).setTitle("Pulihkan data dari ZIP rusak")
+            .setMessage("Buat salinan baru dari "+baseName+" lalu pulihkan file utuh dari database, database legacy, dan session. Pemindaian berhenti pada entri rusak pertama. Kredensial dan data mungkin tidak lengkap; pairing ulang bisa diperlukan. ZIP asli dan proyek dasar tidak diubah.")
+            .setNegativeButton("Batal",null).setPositiveButton("Pulihkan",(d,w)->{
+                if(loading||RunnerService.busy()){toast("Proses sedang aktif");return;}
+                loading=true;importProgress.setVisibility(View.VISIBLE);importStatus.setText("Memindai data yang masih utuh…");
+                new Thread(()->{
+                    File stage=null;
+                    try{
+                        stage=Files.createTempDirectory(ProjectFiles.root(this).toPath(),".recovery-").toFile();
+                        ZipIntegrity.Recovery report;
+                        try(InputStream in=getContentResolver().openInputStream(backup)){
+                            if(in==null)throw new IOException("Backup tidak dapat dibaca");
+                            report=ZipIntegrity.recoverData(in,stage,(n,bytes)->progress("Memindai backup",n,bytes));
+                        }
+                        int sessions=countFiles(new File(stage,"session"));
+                        boolean restoreSession=false;
+                        File creds=new File(stage,"session/creds.json");
+                        if(creds.isFile()&&creds.length()<1024*1024){
+                            try{
+                                org.json.JSONObject json=new org.json.JSONObject(new String(Files.readAllBytes(creds.toPath()),StandardCharsets.UTF_8));
+                                restoreSession=json.optBoolean("registered",false);
+                            }catch(Exception ignored){}
+                        }
+                        int recoverable=report.recovered-(restoreSession?0:sessions);
+                        if(recoverable==0)throw new IOException("Tidak ditemukan database atau session lengkap sebelum bagian ZIP rusak. SC original tetap aman.");
+                        File base=ProjectFiles.safe(ProjectFiles.root(this),baseName);
+                        if(new File(base,"session/creds.json").isFile())throw new IOException("SC dasar tidak lagi bersih");
+                        File recovered=ProjectFiles.recoveredProject(this,base,stage,restoreSession,(n,bytes)->progress("Membuat salinan proyek",n,bytes));
+                        String detail=(report.damaged?"Pemindaian berhenti pada entri rusak; ":"")+recoverable+" file data utuh disalin. "+(restoreSession?"creds.json ikut dipulihkan; session belum dijamin lengkap.":"Session tidak dipulihkan, pairing ulang diperlukan.");
+                        runOnUiThread(()->{if(isDestroyed())return;loadProjects(recovered.getName());endImport(detail);
+                            new AlertDialog.Builder(this).setTitle("Salinan pemulihan dibuat").setMessage(detail+" Instal npm pada proyek baru lalu uji. Jangan hapus backup asli.").setPositiveButton("OK",null).show();});
+                    }catch(Exception e){runOnUiThread(()->endImport("Pemulihan gagal: "+e.getMessage()));}
+                    finally{if(stage!=null)ProjectFiles.deleteTree(stage);}
+                },"vyora-recover").start();
+            }).show();
     }
     void extractZip(){
         if(pendingZip==null){toast("Pilih ZIP dahulu");return;}
@@ -296,7 +379,7 @@ public final class MainActivity extends Activity {
                     new AlertDialog.Builder(this).setTitle("Pilih folder proyek").setItems(choices,(d,w)->finishExtract(stage.candidates.get(w)))
                         .setNegativeButton("Batal",(d,w)->cancelExtract()).setOnCancelListener(d->cancelExtract()).show();
                 });
-            }catch(Exception e){runOnUiThread(()->endImport("Ekstrak gagal: "+e.getMessage()));}
+            }catch(Exception e){runOnUiThread(()->endImport("Ekstrak gagal: "+e.getMessage()+". Jika ini backup rusak, import SC original kemudian gunakan Pulihkan data backup."));}
         },"vyora-extract").start();
     }
     void cancelExtract(){
@@ -367,4 +450,5 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(file.getName()).setView(scroll).setNegativeButton("Batal",null).setPositiveButton("Simpan",(d,w)->{try{if(loading||RunnerService.busy())throw new IOException("Proses sedang aktif");Files.write(file.toPath(),field.getText().toString().getBytes(StandardCharsets.UTF_8));toast("Tersimpan");}catch(Exception e){toast(e.getMessage());}}).show();
     }catch(Exception e){toast(e.getMessage());}}
 }
+
 

@@ -41,6 +41,15 @@ final class ProjectFiles {
         }
     }
     static Stage stageZip(Context c, InputStream input, String proposed, Progress progress) throws IOException {
+        // Spool and validate the central directory plus each entry before importing.
+        File archive=File.createTempFile("vyora-import-",".zip",c.getCacheDir());
+        try{
+            try(OutputStream out=new BufferedOutputStream(new FileOutputStream(archive))){ZipIntegrity.copyDigest(input,out,null);}
+            ZipIntegrity.verify(archive,null);
+            try(InputStream in=new FileInputStream(archive)){return stageZipStream(c,in,proposed,progress);}
+        }finally{archive.delete();}
+    }
+    private static Stage stageZipStream(Context c, InputStream input, String proposed, Progress progress) throws IOException {
         File root=root(c);
         String name=proposed.replaceFirst("(?i)\\.zip$","").replaceAll("[^a-zA-Z0-9._-]","_");
         if(name.isEmpty()||name.startsWith(".")) name="bot"+name.replace('.','_');
@@ -111,18 +120,89 @@ final class ProjectFiles {
         File[] children=f.listFiles(); if(children!=null) for(File child:children) deleteTree(child); f.delete();
     }
     static void backup(File root, OutputStream output) throws IOException {
-        try (ZipOutputStream out=new ZipOutputStream(new BufferedOutputStream(output))) { backupWalk(root,root,out); }
+        backup(root,output,null);
     }
-    private static void backupWalk(File root, File f, ZipOutputStream out) throws IOException {
-        if (Files.isSymbolicLink(f.toPath())) return;
-        if (f.isDirectory()) {
-            if (f.getName().equals("node_modules") || f.getName().equals(".git")) return;
-            File[] children=f.listFiles(); if(children!=null) for(File child:children) backupWalk(root,child,out);
-        } else {
+    static void backup(File root, OutputStream output,Progress progress) throws IOException {
+        BackupCounter counter=new BackupCounter();
+        try(ZipOutputStream out=new ZipOutputStream(new BufferedOutputStream(output))){
+            backupWalk(root,root,out,counter,progress);
+        }
+        if(counter.entries==0)throw new IOException("Proyek kosong");
+        if(progress!=null)progress.update(counter.entries,counter.bytes);
+    }
+    private static final class BackupCounter {int entries=0;long bytes=0,last=0;}
+    private static int priority(File f){
+        String n=f.getName();
+        if(n.equals("package.json"))return 0;
+        if(n.equals("session")||n.equals("database"))return 1;
+        if(n.equals("config.js")||n.equals("index.js"))return 2;
+        if(n.equals("legacy"))return 3;
+        return 4;
+    }
+    private static void backupWalk(File root, File f, ZipOutputStream out,BackupCounter counter,Progress progress) throws IOException {
+        if(Files.isSymbolicLink(f.toPath()))return;
+        if(f.isDirectory()){
+            if(!f.equals(root)&&(f.getName().equals("node_modules")||f.getName().equals(".git")))return;
+            File[] children=f.listFiles();
+            if(children==null)throw new IOException("Folder tidak dapat dibaca: "+f.getName());
+            Arrays.sort(children,Comparator.comparingInt(ProjectFiles::priority).thenComparing(File::getName));
+            for(File child:children)backupWalk(root,child,out,counter,progress);
+        }else{
+            if(!f.isFile())throw new IOException("File tidak dapat dibaca: "+f.getName());
+            if(++counter.entries>MAX_FILES)throw new IOException("Backup terlalu banyak file");
             String rel=root.toPath().relativize(f.toPath()).toString();
+            ZipIntegrity.cleanName(rel);
             out.putNextEntry(new ZipEntry(rel));
-            try(InputStream in=new FileInputStream(f)){ byte[] b=new byte[65536]; int n; while((n=in.read(b))!=-1)out.write(b,0,n); }
+            try(InputStream in=new FileInputStream(f)){
+                byte[] b=new byte[65536];int n;
+                while((n=in.read(b))!=-1){
+                    counter.bytes+=n;if(counter.bytes>MAX_BYTES)throw new IOException("Backup melebihi 2 GiB");
+                    out.write(b,0,n);
+                    long now=System.nanoTime();
+                    if(progress!=null&&now-counter.last>250000000L){progress.update(counter.entries,counter.bytes);counter.last=now;}
+                }
+            }
             out.closeEntry();
+        }
+    }
+    /** Make a new project from a clean source and overlay only recovered data.
+     * Neither the selected source nor original ZIP is modified. */
+    static File recoveredProject(Context context,File base,File data,boolean restoreSession,Progress progress)throws IOException{
+        File projects=root(context),tmp=Files.createTempDirectory(projects.toPath(),".recovered-").toFile();
+        boolean done=false;
+        try{
+            BackupCounter counter=new BackupCounter();
+            copyTree(base,base,tmp,counter,progress,false);
+            // Never mix old and new Baileys key files, even if creds.json is missing.
+            deleteTree(new File(tmp,"session"));
+            copyTree(data,data,tmp,counter,progress,!restoreSession);
+            if(!new File(tmp,"package.json").isFile()||!new File(tmp,"index.js").isFile())throw new IOException("SC dasar tidak lengkap");
+            String name=base.getName()+"-recovered";
+            File dest=new File(projects,name);
+            for(int i=2;dest.exists();i++)dest=new File(projects,name+"-"+i);
+            if(!tmp.renameTo(dest))throw new IOException("Gagal menyimpan proyek pemulihan");
+            done=true;return dest;
+        }finally{if(!done)deleteTree(tmp);}
+    }
+    private static void copyTree(File root,File f,File dest,BackupCounter counter,Progress progress,boolean skipSession)throws IOException{
+        if(Files.isSymbolicLink(f.toPath()))return;
+        String rel=root.toPath().relativize(f.toPath()).toString();
+        if(!rel.isEmpty()&&(f.getName().equals("node_modules")||f.getName().equals(".git")||skipSession&&(rel.equals("session")||rel.startsWith("session/"))))return;
+        File out=rel.isEmpty()?dest:safe(dest,rel);
+        if(f.isDirectory()){
+            if(!out.isDirectory()&&!out.mkdirs())throw new IOException("Folder pemulihan tidak dapat dibuat");
+            File[] children=f.listFiles();if(children==null)throw new IOException("Folder tidak dapat dibaca");
+            for(File child:children)copyTree(root,child,dest,counter,progress,skipSession);
+        }else{
+            if(!f.isFile()||++counter.entries>MAX_FILES||f.length()>MAX_BYTES-counter.bytes)throw new IOException("Salinan terlalu besar atau file tidak valid");
+            try(InputStream in=new FileInputStream(f);OutputStream os=new BufferedOutputStream(new FileOutputStream(out))){
+                byte[] b=new byte[65536];int n;
+                while((n=in.read(b))!=-1){
+                    counter.bytes+=n;if(counter.bytes>MAX_BYTES)throw new IOException("Salinan melebihi 2 GiB");
+                    os.write(b,0,n);
+                    long now=System.nanoTime();if(progress!=null&&now-counter.last>250000000L){progress.update(counter.entries,counter.bytes);counter.last=now;}
+                }
+            }
         }
     }
 }

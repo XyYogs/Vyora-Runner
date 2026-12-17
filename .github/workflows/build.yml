@@ -119,6 +119,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vyora-unit"
           javac -d "$RUNNER_TEMP/vyora-unit" app/src/main/java/id/vyora/runner/MonitorSnapshot.java app/src/main/java/id/vyora/runner/RetryPolicy.java tests/RunnerPolicyTest.java
           java -cp "$RUNNER_TEMP/vyora-unit" id.vyora.runner.RunnerPolicyTest
+      - name: Test backup integrity and recovery
+        run: |
+          mkdir -p "$RUNNER_TEMP/vyora-zip-test"
+          javac -d "$RUNNER_TEMP/vyora-zip-test" tests/stubs/android/content/Context.java app/src/main/java/id/vyora/runner/ZipIntegrity.java app/src/main/java/id/vyora/runner/ProjectFiles.java tests/ZipIntegrityTest.java
+          java -cp "$RUNNER_TEMP/vyora-zip-test" id.vyora.runner.ZipIntegrityTest
       - name: Patch and test Android npm lifecycle CLI
         run: |
           if test -f app/src/main/jniLibs/arm64-v8a/libnode_exec.so; then
@@ -158,4 +163,5 @@ jobs:
           name: VYORA-Runner-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
 
