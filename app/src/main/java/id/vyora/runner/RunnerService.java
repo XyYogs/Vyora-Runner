@@ -15,7 +15,16 @@ public final class RunnerService extends Service {
     private static final StringBuilder LOG=new StringBuilder();
     private static volatile boolean running=false, stopping=false;
     private static volatile java.lang.Process child;
-    private static volatile String status="Idle";
+    private static volatile String status="Idle", activeProject="", activeOperation="";
+    private static volatile long startedAt=0;
+    private static volatile int retryCount=0, lastExit=Integer.MIN_VALUE;
+    private static volatile MonitorSnapshot metrics=MonitorSnapshot.EMPTY;
+    static String activeProject(){return activeProject;}
+    static String activeOperation(){return activeOperation;}
+    static int retries(){return retryCount;}
+    static int lastExit(){return lastExit;}
+    static MonitorSnapshot metrics(){return metrics;}
+    static long uptime(){long t=startedAt;return t==0?0:Math.max(0,SystemClock.elapsedRealtime()-t);}
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     static boolean busy(){return running;}
     static String status(){return status;}
@@ -34,10 +43,13 @@ public final class RunnerService extends Service {
         if(i==null){stopSelf();return START_NOT_STICKY;}
         if(ACTION_STOP.equals(i.getAction())){stopProcess(); return START_NOT_STICKY;}
         if(!ACTION_RUN.equals(i.getAction())){stopSelf();return START_NOT_STICKY;}
-        synchronized(LOCK){if(running){append("\n[Runner] Proses masih aktif.\n");return START_NOT_STICKY;}running=true;stopping=false;}
+        synchronized(LOCK){if(running){append("\n[Runner] Proses masih aktif.\n");return START_NOT_STICKY;}running=true;stopping=false;status="Preparing";retryCount=0;lastExit=Integer.MIN_VALUE;}
         startForeground(41,notification("Menyiapkan proses"));
         final String project=i.getStringExtra("project"), operation=i.getStringExtra("operation"), entry=i.getStringExtra("entry");
-        new Thread(()->execute(project,operation,entry),"vyora-worker").start();
+        activeProject=project==null?"":project;
+        activeOperation=operation==null?"":operation;
+        final boolean auto=i.getBooleanExtra("autoRestart",false);
+        new Thread(()->execute(project,operation,entry,auto),"vyora-worker").start();
         return START_NOT_STICKY;
     }
     private Notification notification(String text){
@@ -97,8 +109,52 @@ public final class RunnerService extends Service {
         if(!js.isFile())throw new IOException("Entrypoint tidak ditemukan: "+value+". Masukkan nama file, tanpa argumen shell.");
         return js;
     }
-    private void execute(String name,String op,String entry){
-        java.lang.Process local=null;
+    private void execute(String name,String op,String entry,boolean auto){
+        try{
+            while(!stopping){
+                int exit=executeOnce(name,op,entry);
+                lastExit=exit;
+                if(!RetryPolicy.shouldRetry(auto,stopping,op,exit,retryCount))break;
+                retryCount++;
+                status="Restart "+retryCount+"/"+RetryPolicy.MAX_RETRIES;
+                append("\n[Runner] Bot keluar dengan kode "+exit+". Restart "+retryCount+"/"+RetryPolicy.MAX_RETRIES+" dalam 5 detik. Tekan Stop untuk membatalkan.\n");
+                getSystemService(NotificationManager.class).notify(41,notification(status));
+                long deadline=SystemClock.elapsedRealtime()+RetryPolicy.DELAY_MS;
+                synchronized(LOCK){
+                    while(!stopping){
+                        long delay=deadline-SystemClock.elapsedRealtime();
+                        if(delay<=0)break;
+                        LOCK.wait(delay);
+                    }
+                }
+            }
+            if(!stopping&&auto&&"start".equals(op)&&retryCount>=RetryPolicy.MAX_RETRIES&&lastExit!=0)
+                append("[Runner] Batas auto restart tercapai. Periksa log sebelum mencoba lagi.\n");
+        }catch(Exception e){if(!stopping){lastExit=1;append("\n[Runner] "+e.getMessage()+"\n");}}
+        finally{
+            synchronized(LOCK){child=null;startedAt=0;metrics=MonitorSnapshot.EMPTY;running=false;stopping=false;status="Idle";activeProject="";activeOperation="";}
+            MAIN.post(()->{if(!running){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}});
+        }
+    }
+    private File monitorScript() throws IOException{
+        File target=new File(getFilesDir(),"runtime/vyora-monitor.cjs");
+        try(InputStream in=getAssets().open("vyora-monitor.cjs")){
+            java.nio.file.Files.copy(in,target.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        return target;
+    }
+    private void collectMetrics(java.lang.Process process,File dir){
+        Thread sampler=new Thread(()->{
+            while(child==process&&process.isAlive()){
+                MonitorSnapshot snapshot=MonitorSnapshot.read(dir,System.currentTimeMillis());
+                synchronized(LOCK){if(child==process)metrics=snapshot;}
+                try{Thread.sleep(1500);}catch(InterruptedException e){return;}
+            }
+        },"vyora-telemetry");
+        sampler.setDaemon(true);sampler.start();
+    }
+    private int executeOnce(String name,String op,String entry)throws Exception{
+        java.lang.Process local=null;File monitorDir=null;
         try{
             if(!runtimeReady(this))throw new IOException("Runtime Node Android belum dipaketkan. Build dengan runtime pack terlebih dahulu.");
             File bin=runtimeBin(),dir=ProjectFiles.safe(ProjectFiles.root(this),name==null?"":name);
@@ -117,19 +173,30 @@ public final class RunnerService extends Service {
             env.put("LD_LIBRARY_PATH",getApplicationInfo().nativeLibraryDir);
             env.put("HOME",getFilesDir().getAbsolutePath());env.put("TMPDIR",getCacheDir().getAbsolutePath());
             env.put("VYORA_ANDROID_CLI","1");env.put("npm_config_script_shell","/system/bin/sh");env.put("npm_config_cache",new File(getCacheDir(),"npm").getAbsolutePath());
+            if("start".equals(op)||"npmstart".equals(op)){
+                try{
+                    File script=monitorScript();
+                    monitorDir=java.nio.file.Files.createTempDirectory(getCacheDir().toPath(),"vyora-monitor-").toFile();
+                    env.put("VYORA_MONITOR_DIR",monitorDir.getAbsolutePath());
+                    String old=env.get("NODE_OPTIONS");
+                    env.put("NODE_OPTIONS",(old==null?"":old+" ")+"--require=\""+script.getAbsolutePath()+"\"");
+                }catch(IOException e){append("[Runner] Telemetri tidak tersedia: "+e.getMessage()+"\n");}
+            }
             status="Running: "+op;append("\n$ "+op+" ("+name+")\n");
-            synchronized(LOCK){if(stopping)throw new IOException("Dibatalkan");local=pb.start();child=local;}
+            synchronized(LOCK){if(stopping)throw new IOException("Dibatalkan");local=pb.start();child=local;startedAt=SystemClock.elapsedRealtime();metrics=MonitorSnapshot.EMPTY;}
+            if(monitorDir!=null)collectMetrics(local,monitorDir);
             getSystemService(NotificationManager.class).notify(41,notification(status));
             try(Reader r=new InputStreamReader(local.getInputStream(),StandardCharsets.UTF_8)){char[] b=new char[2048];int n;while((n=r.read(b))!=-1)append(new String(b,0,n));}
             int exit=local.waitFor();append("\n[Exit "+exit+"]\n");
             if(exit!=0&&!stopping&&"install".equals(op))append("[Runner] Instalasi gagal. Baca error package di atas. CLI JavaScript didukung; addon native tetap membutuhkan build atau binary Android ARM64 yang kompatibel. Jangan gunakan Start sebelum dependency wajib terpasang.\n");
-        }catch(Exception e){append("\n[Runner] "+e.getMessage()+"\n");}
-        finally{
+            return exit;
+        }finally{
             if(local!=null&&local.isAlive())local.destroyForcibly();
-            synchronized(LOCK){child=null;running=false;stopping=false;status="Idle";}
-            MAIN.post(()->{if(!running){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}});
+            synchronized(LOCK){child=null;startedAt=0;metrics=MonitorSnapshot.EMPTY;}
+            if(monitorDir!=null)ProjectFiles.deleteTree(monitorDir);
         }
     }
-    private void stopProcess(){synchronized(LOCK){stopping=true;status="Stopping";java.lang.Process p=child;if(p!=null){p.destroy();MAIN.postDelayed(()->{if(p.isAlive())p.destroyForcibly();},2500);}}}
+    private void stopProcess(){synchronized(LOCK){stopping=true;status="Stopping";LOCK.notifyAll();java.lang.Process p=child;if(p!=null){p.destroy();MAIN.postDelayed(()->{if(p.isAlive())p.destroyForcibly();},2500);}}}
     @Override public void onDestroy(){if(running)stopProcess();super.onDestroy();}
 }
+

@@ -113,6 +113,12 @@ jobs:
           else
             echo "::warning::Building preview APK only; no local native Node/npm runtime included."
           fi
+      - name: Test telemetry and restart policy
+        run: |
+          node tests/test-monitor.cjs
+          mkdir -p "$RUNNER_TEMP/vyora-unit"
+          javac -d "$RUNNER_TEMP/vyora-unit" app/src/main/java/id/vyora/runner/MonitorSnapshot.java app/src/main/java/id/vyora/runner/RetryPolicy.java tests/RunnerPolicyTest.java
+          java -cp "$RUNNER_TEMP/vyora-unit" id.vyora.runner.RunnerPolicyTest
       - name: Patch and test Android npm lifecycle CLI
         run: |
           if test -f app/src/main/jniLibs/arm64-v8a/libnode_exec.so; then
@@ -131,6 +137,7 @@ jobs:
           root = pathlib.Path('app/src/main/assets/npm')
           expected = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
           with zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as apk:
+              assert b'VYORA_MONITOR_DIR' in apk.read('assets/vyora-monitor.cjs')
               payload = apk.read('assets/npm-runtime.zip')
               digest = apk.read('assets/npm-runtime.sha256').decode().strip()
               assert hashlib.sha256(payload).hexdigest() == digest, 'npm archive digest differs'
@@ -151,3 +158,4 @@ jobs:
           name: VYORA-Runner-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+

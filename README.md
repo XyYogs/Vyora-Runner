@@ -1,4 +1,4 @@
-# VYORA Runner — Android source (v0.2.2)
+# VYORA Runner — Android source (v0.3.0)
 
 Original Java/Android UI for managing local Node.js projects. This is a **source project**, not a ready-to-install APK. No code or binary from the supplied reference APK was reused.
 
@@ -36,3 +36,12 @@ WARNING: imported source executes with the runner app's privileges. Run only tru
 
 ## v0.2.2: Android npm lifecycle adapter
 Npm's selected JS CLI commands (including prebuild-install and node-gyp) are interpreted by the APK's Node instead of directly executing scripts in writable app data. This retains shell exit codes and lifecycle hooks; it does not supply native addons, Python, a C/C++ toolchain, or FFmpeg. Explicit paths, quoted command names and arbitrary non-JS executables are not covered. The app keeps target SDK 35. Native dependencies still require compatible Android builds or changes to the bot. npm install uses foreground scripts for clearer logs. Start accepts a file name or a simple `node index.js` input (no arbitrary shell arguments). Host integration tests run against the bundled npm distribution; Android device testing is still required.
+
+
+
+## v0.3.0
+Dashboard, project management and terminal are separate tabs. Project selection is shared.
+Live CPU and RAM are estimates from fresh Node telemetry only, not whole-phone readings; RAM is summed RSS (shared memory can be counted twice), CPU 100% equals one core. Uptime is current launched process duration. If Node cannot report, the cards display unavailable. Node preload is local, samples every 1.5 seconds, never transmits telemetry or changes stdin/stdout, and is not used during npm install.
+Opt-in auto restart for direct Start only: nonzero process exit, five-second delay, max three retries per user start. Stop cancels pending retries. It is disabled for npm start, npm install and normal exit. It cannot guarantee cleanup of detached descendants or survive Android killing the app.
+Export recent terminal text to a chosen private file; the log remains bounded in memory and may contain sensitive session/pairing details. Source/project rename and delete only while idle; backup before deleting.
+The cached Node and npm runtime build is unchanged. FFmpeg and native addon toolchain are not bundled. Device/long-running tests are still required. Debug APK signatures can differ between CI builds; back up all projects before installing an APK that cannot update in place.
