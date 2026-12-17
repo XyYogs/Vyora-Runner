@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       build_node:
-        description: Attempt experimental upstream Android Node build (slow, may fail)
+        description: Build Android Node runtime or reuse a matching cache
         type: boolean
         default: true
   push:
