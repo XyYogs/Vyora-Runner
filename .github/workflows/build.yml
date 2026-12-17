@@ -114,6 +114,27 @@ jobs:
             echo "::warning::Building preview APK only; no local native Node/npm runtime included."
           fi
       - run: gradle --no-daemon assembleDebug
+      - name: Verify bundled npm archive
+        run: |
+          if test -f app/src/main/jniLibs/arm64-v8a/libnode_exec.so; then
+            python3 - <<'PY'
+          import hashlib, io, pathlib, zipfile
+          root = pathlib.Path('app/src/main/assets/npm')
+          expected = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
+          with zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as apk:
+              payload = apk.read('assets/npm-runtime.zip')
+              digest = apk.read('assets/npm-runtime.sha256').decode().strip()
+              assert hashlib.sha256(payload).hexdigest() == digest, 'npm archive digest differs'
+              with zipfile.ZipFile(io.BytesIO(payload)) as npm:
+                  actual = {n for n in npm.namelist() if not n.endswith('/')}
+                  assert expected == actual, f'Missing/extra npm files: {expected-actual}, {actual-expected}'
+                  assert npm.testzip() is None, 'npm archive CRC failed'
+                  assert 'node_modules/@sigstore/protobuf-specs/dist/__generated__/envelope.js' in actual
+                  print(f'Verified ALL {len(actual)} npm files in APK, including Sigstore generated modules.')
+          PY
+          else
+            echo "Preview build: no npm runtime to verify"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: VYORA-Runner-debug

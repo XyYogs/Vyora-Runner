@@ -46,10 +46,18 @@ public final class RunnerService extends Service {
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,RunnerService.class).setAction(ACTION_STOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this,"runner").setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("VYORA Runner").setContentText(text).setContentIntent(launch).addAction(android.R.drawable.ic_media_pause,"Stop",stop).setOngoing(true).build();
     }
-    private void extractAssets(String path,File target) throws IOException {
-        String[] list=getAssets().list(path);
-        if(list!=null&&list.length>0){target.mkdirs();for(String n:list)extractAssets(path+"/"+n,new File(target,n));}
-        else {target.getParentFile().mkdirs();try(InputStream in=getAssets().open(path);OutputStream out=new FileOutputStream(target)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)out.write(b,0,n);}}
+    private void ensureNpm(File base) throws IOException {
+        String digest;
+        try(InputStream in=getAssets().open("npm-runtime.sha256")){
+            ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[128];
+            int n;while((n=in.read(buf))!=-1){if(out.size()+n>128)throw new IOException("Identitas paket npm tidak valid");out.write(buf,0,n);}
+            digest=new String(out.toByteArray(),StandardCharsets.US_ASCII).trim();
+        }catch(IOException e){throw new IOException("Paket npm runtime tidak tersedia atau rusak",e);}
+        File dest=new File(base,"npm");
+        if(NpmRuntime.ready(dest,digest))return;
+        append("\n[Runner] Menyiapkan paket npm lengkap...\n");
+        try(InputStream in=getAssets().open("npm-runtime.zip")){NpmRuntime.install(base,in,digest);}
+        append("[Runner] Paket npm siap.\n");
     }
     private File runtimeBin() throws Exception {
         File base=new File(getFilesDir(),"runtime");base.mkdirs();
@@ -57,10 +65,7 @@ public final class RunnerService extends Service {
         link(node(this),new File(bin,"node"));
         File ffmpeg=new File(getApplicationInfo().nativeLibraryDir,"libffmpeg_exec.so");
         if(ffmpeg.isFile())link(ffmpeg,new File(bin,"ffmpeg"));
-        if(!npm(this).exists()) {
-            String[] assets=getAssets().list("npm");
-            if(assets!=null&&assets.length>0)extractAssets("npm",new File(base,"npm"));
-        }
+        ensureNpm(base);
         return bin;
     }
     private static void link(File src,File dest) throws Exception {
