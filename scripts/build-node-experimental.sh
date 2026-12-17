@@ -91,6 +91,41 @@ if s.count(anchor) != 1:
 p.write_text(s.replace(anchor, anchor + addition, 1))
 PY
 
+# Android API 26 already has getauxval in libc. Avoid zlib's deprecated
+# NDK cpufeatures dependency, which is not linked into the Node executable.
+python3.13 - <<'PY'
+from pathlib import Path
+p = Path("deps/zlib/cpu_features.c")
+s = p.read_text()
+old_header = """#if defined(ARMV8_OS_ANDROID)
+#include <cpu-features.h>
+#elif defined(ARMV8_OS_LINUX)"""
+new_header = """#if defined(ARMV8_OS_ANDROID) && defined(__aarch64__)
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+#elif defined(ARMV8_OS_ANDROID)
+#include <cpu-features.h>
+#elif defined(ARMV8_OS_LINUX)"""
+old_check = """    uint64_t features = android_getCpuFeatures();
+    arm_cpu_enable_crc32 = !!(features & ANDROID_CPU_ARM64_FEATURE_CRC32);
+    arm_cpu_enable_pmull = !!(features & ANDROID_CPU_ARM64_FEATURE_PMULL);"""
+new_check = """    unsigned long features = getauxval(AT_HWCAP);
+    arm_cpu_enable_crc32 = !!(features & HWCAP_CRC32);
+    arm_cpu_enable_pmull = !!(features & HWCAP_PMULL);"""
+if s.count(old_header) != 1 or s.count(old_check) != 1:
+    raise SystemExit("Unexpected zlib source; refusing unsafe Android feature patch")
+p.write_text(s.replace(old_header, new_header, 1).replace(old_check, new_check, 1))
+PY
+# Compile and link a tiny ARM64 API 26 program before the expensive build.
+"$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" -x c -o "$WORK/cpu-feature-probe" - <<'C'
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+int main(void) {
+    return (getauxval(AT_HWCAP) & (HWCAP_CRC32 | HWCAP_PMULL)) != 0;
+}
+C
+echo "Android CPU feature linker probe passed."
+
 # Android-aware configuration; native host compilers are set by the patch above.
 ./android-configure "$NDK" 26 arm64
 # Verify the generated native-host source list before spending time compiling.
@@ -106,6 +141,7 @@ if command -v ccache >/dev/null 2>&1; then
   TOOLBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
   make_args+=("CC.host=ccache gcc" "CXX.host=ccache g++" "CC.target=ccache $TOOLBIN/aarch64-linux-android26-clang" "CXX.target=ccache $TOOLBIN/aarch64-linux-android26-clang++")
   ccache --show-stats
+  ccache --zero-stats
 fi
 (
   while sleep 60; do
@@ -115,11 +151,10 @@ fi
   done
 ) &
 heartbeat=$!
-trap 'kill "$heartbeat" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+trap 'kill "$heartbeat" 2>/dev/null || true; if command -v ccache >/dev/null 2>&1; then ccache --show-stats || true; fi; rm -rf "$WORK"' EXIT
 # Build only the Node executable and its dependencies. GYP's default all
 # target also builds cctest, whose aligned_alloc call is unavailable at API 26.
 make -C out BUILDTYPE=Release -j"${BUILD_JOBS:-2}" "${make_args[@]}" node
-if command -v ccache >/dev/null 2>&1; then ccache --show-stats; fi
 test -x out/Release/node
 test -f deps/npm/bin/npm-cli.js
 mkdir -p "$WORK/libs"
