@@ -33,7 +33,7 @@ final class VyoraIntro {
         video.setOnErrorListener((mp,what,extra)->{close();return true;});
         dialog.show();
         Window w=dialog.getWindow();if(w!=null){w.setLayout(-1,-1);w.setNavigationBarColor(0xff0c0717);}
-        handler.postDelayed(timeout,4200);
+        handler.postDelayed(timeout,5500);
         try{video.setVideoURI(Uri.parse("android.resource://"+a.getPackageName()+"/"+R.raw.vyora_intro));}
         catch(RuntimeException e){close();}
     }

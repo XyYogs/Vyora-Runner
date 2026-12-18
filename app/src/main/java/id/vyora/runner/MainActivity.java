@@ -47,6 +47,8 @@ public final class MainActivity extends Activity {
     private String terminalQuery="";
     private Button problemFilter,searchFilter;
     private VyoraIntro intro;
+    private ImageView heroPortrait;
+    private android.graphics.drawable.Animatable liveVyora;
     private int logFont=12;
     private TrendView cpuTrend,ramTrend;
     private long lastTrendAt=0,lastTrendUptime=0;
@@ -148,7 +150,7 @@ public final class MainActivity extends Activity {
     }
     private void playIntro(boolean startup){
         if(intro!=null)intro.close();
-        intro=new VyoraIntro(this,()->{intro=null;if(startup)requestNotificationPermission();});
+        intro=new VyoraIntro(this,()->{intro=null;if(currentTab==0){liveVyoraVisible(false);liveVyoraVisible(true);}if(startup)requestNotificationPermission();});
     }
     private String formatUptime(long millis){
         long sec=millis/1000;return String.format(Locale.US,"%02d:%02d:%02d",sec/3600,(sec/60)%60,sec%60);
@@ -181,6 +183,7 @@ public final class MainActivity extends Activity {
             String current=RunnerService.console();renderTerminal(current);previousLog=current;
             consoleScroll.post(()->consoleScroll.fullScroll(View.FOCUS_DOWN));
         }
+        liveVyoraVisible(currentTab==0);
         if(currentTab==1)scanProject();
         if(currentTab==4&&panelMode!=null)panelMode.tick(true);
         page.post(()->page.scrollTo(0,0));
@@ -188,6 +191,21 @@ public final class MainActivity extends Activity {
     private String greetingText(){
         int hour=Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         return hour<4?"Selamat malam!":hour<11?"Selamat pagi!":hour<15?"Selamat siang!":hour<18?"Selamat sore!":"Selamat malam!";
+    }
+    private void setupLiveVyora(){
+        if(Build.VERSION.SDK_INT<28||heroPortrait==null)return;
+        try{
+            android.graphics.drawable.Drawable art=android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(getResources(),R.drawable.vyora_live));
+            if(!(art instanceof android.graphics.drawable.AnimatedImageDrawable))return;
+            android.graphics.drawable.AnimatedImageDrawable animated=(android.graphics.drawable.AnimatedImageDrawable)art;
+            animated.setRepeatCount(1);liveVyora=animated;
+            heroPortrait.setImageDrawable(animated);
+            heroPortrait.setContentDescription("Vyora bergerak. Ketuk untuk memutar animasi lagi.");
+            heroPortrait.setOnClickListener(v->{if(liveVyora!=null){liveVyora.stop();liveVyora.start();}});
+        }catch(Exception ignored){heroPortrait.setImageResource(R.drawable.vyora_character);}
+    }
+    private void liveVyoraVisible(boolean visible){
+        if(Build.VERSION.SDK_INT>=28&&liveVyora!=null){if(visible){if(!liveVyora.isRunning())liveVyora.start();}else liveVyora.stop();}
     }
     private ImageView characterImage(){
         ImageView image=new ImageView(this);image.setImageResource(R.drawable.vyora_character);
@@ -518,7 +536,7 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
-        LinearLayout root=column();root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);
+        LinearLayout root=column();if(prefs.getBoolean("royalBackdrop",true))root.setBackground(new RoyalBackdrop());else root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);
         root.setOnApplyWindowInsetsListener((v,insets)->{
             if(Build.VERSION.SDK_INT>=30){
                 android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout());
@@ -533,7 +551,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA",24,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.14f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("RUNNER  0.11.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("RUNNER  0.11.1",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -554,7 +572,7 @@ public final class MainActivity extends Activity {
         LinearLayout heroCopy=column();TextView heroLabel=text("✧  VYORA",11,GREEN);heroLabel.setLetterSpacing(.14f);add(heroCopy,heroLabel,-2);space(heroCopy,5);
         greeting=text(greetingText(),23,FG);greeting.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));add(heroCopy,greeting,-2);space(heroCopy,5);
         heroStatus=text("Vyora siap membantu menjalankan bot.",12,MUTED);add(heroCopy,heroStatus,-2);
-        heroRow.addView(heroCopy,new LinearLayout.LayoutParams(0,-2,1));ImageView portrait=characterImage();
+        heroRow.addView(heroCopy,new LinearLayout.LayoutParams(0,-2,1));ImageView portrait=characterImage();heroPortrait=portrait;setupLiveVyora();
         LinearLayout.LayoutParams portraitParams=new LinearLayout.LayoutParams(dp(113),dp(113));portraitParams.setMargins(dp(9),0,0,0);heroRow.addView(portrait,portraitParams);
         add(hero,heroRow,-2);add(screens[0],hero,-2);space(screens[0],12);
 
@@ -630,6 +648,8 @@ public final class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar bar){prefs.edit().putInt("consoleFont",logFont).apply();}
         });
         CheckBox follow=new CheckBox(this);follow.setText("Ikuti output baru saat di bagian bawah");follow.setTextColor(FG);follow.setChecked(followLog);add(settings,follow,-2);follow.setOnCheckedChangeListener((v,checked)->{followLog=checked;prefs.edit().putBoolean("followLog",checked).apply();});
+        CheckBox backdrop=new CheckBox(this);backdrop.setText("Latar nebula Royal Violet");backdrop.setTextColor(FG);backdrop.setButtonTintList(ColorStateList.valueOf(MINT));backdrop.setChecked(prefs.getBoolean("royalBackdrop",true));add(settings,backdrop,-2);
+        backdrop.setOnCheckedChangeListener((v,checked)->{prefs.edit().putBoolean("royalBackdrop",checked).apply();if(checked)root.setBackground(new RoyalBackdrop());else root.setBackgroundColor(BG);});
         CheckBox introEnabled=new CheckBox(this);introEnabled.setText("Video pembuka Vyora");introEnabled.setTextColor(FG);introEnabled.setButtonTintList(ColorStateList.valueOf(MINT));introEnabled.setChecked(prefs.getBoolean("introEnabled",true));add(settings,introEnabled,-2);
         introEnabled.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("introEnabled",checked).apply());
         LinearLayout introActions=row();button(introActions,"Putar intro",()->playIntro(false));add(settings,introActions,-2);
@@ -641,9 +661,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.11.0 · Royal Violet Edition · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.11.1 · Royal Violet Edition · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.11.0",14,FG),-2);add(about,text("Video Royal Violet · Terminal berwarna · Cari & filter log · Smart Update lokal",12,MUTED),-2);
+        add(about,text("Changelog 0.11.1",14,FG),-2);add(about,text("Intro anime bergerak · Avatar hidup · Latar nebula · Terminal berwarna · Smart Update lokal",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         panelMode=new PanelMode(screens[4]);
         bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
@@ -661,9 +681,9 @@ public final class MainActivity extends Activity {
         if(state==null&&prefs.getBoolean("introEnabled",true))root.post(()->{if(!isFinishing()&&!isDestroyed())playIntro(true);});else if(state==null)requestNotificationPermission();
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",currentTab);out.putBoolean("fullscreen",fullscreen);out.putString("backupName",backupName);out.putString("updateTarget",updateTarget);out.putBoolean("autoRestart",autoRestart.isChecked());if(pendingZip!=null){out.putString("zipUri",pendingZip.toString());out.putString("zipName",pendingName);}}
-    @Override protected void onDestroy(){if(intro!=null){intro.cancel();intro=null;}if(panelMode!=null)panelMode.destroy();if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
-    @Override protected void onStart(){super.onStart();handler.post(refresh);}
-    @Override protected void onStop(){if(intro!=null){intro.cancel();intro=null;}handler.removeCallbacks(refresh);if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.background();super.onStop();}
+    @Override protected void onDestroy(){liveVyoraVisible(false);if(intro!=null){intro.cancel();intro=null;}if(panelMode!=null)panelMode.destroy();if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
+    @Override protected void onStart(){super.onStart();liveVyoraVisible(currentTab==0);handler.post(refresh);}
+    @Override protected void onStop(){liveVyoraVisible(false);if(intro!=null){intro.cancel();intro=null;}handler.removeCallbacks(refresh);if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.background();super.onStop();}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     void loadProjects(String select){
         File[] folders=ProjectFiles.root(this).listFiles(f->f.isDirectory()&&!Files.isSymbolicLink(f.toPath())&&!f.getName().startsWith(".")&&new File(f,"package.json").isFile());
