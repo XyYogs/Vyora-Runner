@@ -79,8 +79,17 @@ public final class RunnerService extends Service {
         File base=new File(getFilesDir(),"runtime");base.mkdirs();
         File bin=new File(base,"bin");bin.mkdirs();
         link(node(this),new File(bin,"node"));
-        File ffmpeg=new File(getApplicationInfo().nativeLibraryDir,"libffmpeg_exec.so");
-        if(ffmpeg.isFile())link(ffmpeg,new File(bin,"ffmpeg"));
+        for(String tool:new String[]{"ffmpeg","ffprobe"}){
+            File media=new File(getApplicationInfo().nativeLibraryDir,"lib"+tool+"_exec.so");
+            File target=new File(bin,tool);
+            if(media.isFile()&&media.canExecute()){
+                link(media,target);
+                append("[Runner] "+tool+" ARM64 tersedia (binary terpaket; cek versi untuk uji runtime).\n");
+            }else{
+                if(java.nio.file.Files.isSymbolicLink(target.toPath()))java.nio.file.Files.deleteIfExists(target.toPath());
+                append("[Runner] "+tool+" tidak tersedia.\n");
+            }
+        }
         ensureNpm(base);
         return bin;
     }
@@ -101,7 +110,7 @@ public final class RunnerService extends Service {
             }
             if(!found.isEmpty())append("\n[Kompatibilitas] Dependency yang mungkin membutuhkan binary Android: "
                 +String.join(", ",found)+".\n"
-                +"[Kompatibilitas] Node-gyp CLI tersedia, tetapi compiler C/C++, Python dan FFmpeg belum dibundel.\n");
+                +"[Kompatibilitas] Node-gyp CLI tersedia, tetapi compiler C/C++ dan Python belum dibundel; FFmpeg/FFprobe diperiksa terpisah.\n");
         }catch(Exception e){append("\n[Runner] Tidak dapat membaca daftar dependency: "+e.getMessage()+"\n");}
     }
     private File entryFile(File dir,String entry)throws IOException {
@@ -175,6 +184,10 @@ public final class RunnerService extends Service {
             Map<String,String> env=pb.environment();
             env.put("PATH",bin.getAbsolutePath()+":"+getApplicationInfo().nativeLibraryDir+":/system/bin:/system/xbin");
             env.put("LD_LIBRARY_PATH",getApplicationInfo().nativeLibraryDir);
+            for(String tool:new String[]{"ffmpeg","ffprobe"}){
+                File executable=new File(getApplicationInfo().nativeLibraryDir,"lib"+tool+"_exec.so");
+                if(executable.isFile()&&executable.canExecute())env.put(tool.toUpperCase(java.util.Locale.ROOT)+"_PATH",executable.getAbsolutePath());
+            }
             env.put("HOME",getFilesDir().getAbsolutePath());env.put("TMPDIR",getCacheDir().getAbsolutePath());
             env.put("VYORA_ANDROID_CLI","1");env.put("npm_config_script_shell","/system/bin/sh");env.put("npm_config_cache",new File(getCacheDir(),"npm").getAbsolutePath());
             if("start".equals(op)||"npmstart".equals(op)){

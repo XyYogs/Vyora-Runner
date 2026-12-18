@@ -156,7 +156,44 @@ jobs:
             echo "::error::Android runtime cache unavailable; no functional APK can be produced."
             exit 1
           fi
+      - name: Restore Android media runtime
+        id: media
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libffmpeg_exec.so
+            app/src/main/jniLibs/arm64-v8a/libffprobe_exec.so
+            app/src/main/assets/licenses/media
+          key: vyora-media-arm64-ndk27d-${{ hashFiles('scripts/build-media-android.sh') }}
+      - name: Build Android FFmpeg and FFprobe
+        if: steps.media.outputs.cache-hit != 'true'
+        timeout-minutes: 35
+        run: |
+          sdkmanager 'ndk;27.3.13750724'
+          bash scripts/build-media-android.sh "$ANDROID_HOME/ndk/27.3.13750724"
+      - name: Cache Android media runtime
+        if: steps.media.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libffmpeg_exec.so
+            app/src/main/jniLibs/arm64-v8a/libffprobe_exec.so
+            app/src/main/assets/licenses/media
+          key: ${{ steps.media.outputs.cache-primary-key }}
       - run: gradle --no-daemon assembleDebug
+      - name: Verify media runtime inside APK
+        run: |
+          python3 - <<'PY'
+          import zipfile, struct
+          with zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as apk:
+              for name in ('ffmpeg','ffprobe'):
+                  data=apk.read('lib/arm64-v8a/lib'+name+'_exec.so')
+                  assert data[:4] == b'\x7fELF' and data[4] == 2 and data[5] == 1
+                  assert struct.unpack_from('<H',data,18)[0] == 183, 'not ARM64'
+                  assert b'/system/bin/linker64' in data, 'not an Android PIE executable'
+              assert 'assets/licenses/media/SOURCE.txt' in apk.namelist()
+          PY
       - name: Verify bundled npm archive
         run: |
           if test -f app/src/main/jniLibs/arm64-v8a/libnode_exec.so; then

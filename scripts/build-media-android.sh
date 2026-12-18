@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Standalone LGPL FFmpeg tools for Android ARM64, plus BSD WebP/Opus.
+# Build from pinned upstream commits, no downloaded executable is trusted.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+NDK="${1:?Android NDK directory required}"
+TOOL="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+CC="$TOOL/aarch64-linux-android26-clang"
+CXX="$TOOL/aarch64-linux-android26-clang++"
+test -x "$CC"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+PREFIX="$WORK/prefix"
+JOBS="${MEDIA_JOBS:-4}"
+fetch() {
+  git init -q "$2"
+  git -C "$2" remote add origin "$1"
+  git -C "$2" fetch --quiet --depth=1 origin "$3"
+  git -C "$2" checkout -q --detach FETCH_HEAD
+  test "$(git -C "$2" rev-parse HEAD)" = "$3"
+}
+fetch https://github.com/webmproject/libwebp.git "$WORK/webp" a4d7a715337ded4451fec90ff8ce79728e04126c
+fetch https://github.com/xiph/opus.git "$WORK/opus" ddbe48383984d56acd9e1ab6a090c54ca6b735a6
+fetch https://github.com/FFmpeg/FFmpeg.git "$WORK/ffmpeg" f46e514491172d15bd74b4abb1814cd2f05a763e
+common=(-DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX")
+cmake -S "$WORK/webp" -B "$WORK/webp-build" "${common[@]}" -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF -DWEBP_BUILD_LIBWEBPMUX=ON
+cmake --build "$WORK/webp-build" --parallel "$JOBS"
+cmake --install "$WORK/webp-build"
+cmake -S "$WORK/opus" -B "$WORK/opus-build" "${common[@]}" -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF
+cmake --build "$WORK/opus-build" --parallel "$JOBS"
+cmake --install "$WORK/opus-build"
+export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig:$PREFIX/lib64/pkgconfig"
+export PKG_CONFIG_PATH=
+pkg-config --exists libwebp libwebpmux opus
+cd "$WORK/ffmpeg"
+./configure --prefix="$PREFIX" --target-os=android --arch=aarch64 --enable-cross-compile --sysroot="$TOOL/../sysroot" \
+  --cc="$CC" --cxx="$CXX" --ar="$TOOL/llvm-ar" --nm="$TOOL/llvm-nm" --ranlib="$TOOL/llvm-ranlib" --strip="$TOOL/llvm-strip" \
+  --disable-shared --enable-static --enable-pic --disable-debug --disable-doc --disable-autodetect --disable-ffplay --disable-network \
+  --enable-libwebp --enable-libopus --enable-zlib --pkg-config-flags=--static \
+  --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib -L$PREFIX/lib64 -pie -Wl,-z,max-page-size=16384"
+grep -q '^#define CONFIG_LIBWEBP_ENCODER 1' config_components.h
+grep -q '^#define CONFIG_LIBOPUS_ENCODER 1' config_components.h
+make -j"$JOBS" ffmpeg ffprobe
+OUT="$ROOT/app/src/main/jniLibs/arm64-v8a"
+LICENSES="$ROOT/app/src/main/assets/licenses/media"
+mkdir -p "$OUT" "$LICENSES"
+for name in ffmpeg ffprobe; do
+  bin="$WORK/ffmpeg/$name"
+  "$TOOL/llvm-readelf" -h "$bin" | grep -q AArch64
+  "$TOOL/llvm-readelf" -l "$bin" | grep -q '/system/bin/linker64'
+  "$TOOL/llvm-strip" --strip-unneeded "$bin"
+  install -m 755 "$bin" "$OUT/lib${name}_exec.so"
+done
+cp "$WORK/ffmpeg/COPYING.LGPLv2.1" "$LICENSES/FFmpeg-LGPL-2.1.txt"
+cp "$WORK/webp/COPYING" "$LICENSES/libwebp-COPYING.txt"
+cp "$WORK/webp/PATENTS" "$LICENSES/libwebp-PATENTS.txt"
+cp "$WORK/opus/COPYING" "$LICENSES/opus-COPYING.txt"
+cat > "$LICENSES/SOURCE.txt" <<'SRC'
+FFmpeg n7.1.3 (LGPL build, no GPL/nonfree option): https://github.com/FFmpeg/FFmpeg/tree/f46e514491172d15bd74b4abb1814cd2f05a763e
+libwebp v1.5.0: https://github.com/webmproject/libwebp/tree/a4d7a715337ded4451fec90ff8ce79728e04126c
+Opus v1.5.2: https://github.com/xiph/opus/tree/ddbe48383984d56acd9e1ab6a090c54ca6b735a6
+Build script: https://github.com/XyYogs/Vyora-Runner/blob/main/scripts/build-media-android.sh
+Standalone tools are invoked as child processes; built without network protocols or libx264.
+SRC
