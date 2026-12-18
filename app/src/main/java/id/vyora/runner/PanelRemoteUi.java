@@ -70,10 +70,10 @@ final class PanelRemoteUi implements AutoCloseable {
         AlertDialog d=new AlertDialog.Builder(a).setTitle("Console · "+target()).setView(layout).setNegativeButton("Tutup",null).create();
         d.setOnDismissListener(v->{session.close();if(console==session)console=null;});
         show(d);session.open();
-        handler.post(new Runnable(){public void run(){
+        handler.post(new Runnable(){String previous=null;public void run(){
             if(!active()||console!=session||!d.isShowing())return;
             status.setText(session.state());send.setEnabled(!busy&&session.ready()&&permits("control.console"));cmd.setEnabled(permits("control.console"));
-            String current=session.snapshot();if(!current.contentEquals(log.getText())){boolean end=scroll.getChildAt(0).getBottom()-scroll.getHeight()-scroll.getScrollY()<a.dp(40);log.setText(current);if(end)scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}
+            String current=session.snapshot();if(!current.equals(previous)){previous=current;boolean end=scroll.getChildAt(0).getBottom()-scroll.getHeight()-scroll.getScrollY()<a.dp(40);log.setText(TerminalStyle.render(current,false,""));if(end)scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}
             handler.postDelayed(this,500);
         }});
     }

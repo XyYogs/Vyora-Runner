@@ -43,7 +43,10 @@ public final class MainActivity extends Activity {
     private LinearLayout projectCard,header,terminalHost;
     private TextView terminalProject,projectStats,dependencyStats,emptyProject,graphStatus,fontLabel,entryLabel;
     private Button fullButton,refreshStats;
-    private boolean fullscreen=false,imeVisible=false,followLog=true;
+    private boolean fullscreen=false,imeVisible=false,followLog=true,terminalProblems=false;
+    private String terminalQuery="";
+    private Button problemFilter,searchFilter;
+    private VyoraIntro intro;
     private int logFont=12;
     private TrendView cpuTrend,ramTrend;
     private long lastTrendAt=0,lastTrendUptime=0;
@@ -116,13 +119,37 @@ public final class MainActivity extends Activity {
             String current=RunnerService.console();
             if(!current.equals(previousLog)){
                 boolean atBottom=consoleScroll.getChildAt(0).getBottom()-consoleScroll.getHeight()-consoleScroll.getScrollY()<dp(50);
-                logs.setText(current.isEmpty()?"Belum ada output. Jalankan bot dari Dashboard.":current);
+                renderTerminal(current);
                 previousLog=current;
                 if(followLog&&atBottom)consoleScroll.post(()->consoleScroll.fullScroll(View.FOCUS_DOWN));
             }
         }
         handler.postDelayed(this,500);
     }};
+    private void renderTerminal(String raw){
+        if(raw.isEmpty()&&!terminalProblems&&terminalQuery.isEmpty()){logs.setText("Belum ada output. Jalankan bot dari Dashboard.");return;}
+        logs.setText(TerminalStyle.render(raw,terminalProblems,terminalQuery));
+    }
+    private void filterTerminal(){
+        if(problemFilter!=null)problemFilter.setText(terminalProblems?"Masalah ✓":"Semua log");
+        if(searchFilter!=null)searchFilter.setText(terminalQuery.isEmpty()?"Cari log":"Cari ✓");
+        renderTerminal(RunnerService.console());
+        consoleScroll.post(()->consoleScroll.fullScroll(View.FOCUS_DOWN));
+    }
+    private void searchTerminal(){
+        EditText field=input("Kata kunci log");field.setText(terminalQuery);field.setSingleLine(true);
+        new AlertDialog.Builder(this).setTitle("Cari pada terminal").setView(field)
+          .setNegativeButton("Batal",null).setNeutralButton("Reset",(d,w)->{terminalQuery="";filterTerminal();})
+          .setPositiveButton("Cari",(d,w)->{terminalQuery=field.getText().toString().trim();filterTerminal();}).show();
+    }
+    private void requestNotificationPermission(){
+        if(!isFinishing()&&!isDestroyed()&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},10);
+    }
+    private void playIntro(boolean startup){
+        if(intro!=null)intro.close();
+        intro=new VyoraIntro(this,()->{intro=null;if(startup)requestNotificationPermission();});
+    }
     private String formatUptime(long millis){
         long sec=millis/1000;return String.format(Locale.US,"%02d:%02d:%02d",sec/3600,(sec/60)%60,sec%60);
     }
@@ -151,7 +178,7 @@ public final class MainActivity extends Activity {
             tabs[i].setSelected(selected);
         }
         if(currentTab==2){
-            String current=RunnerService.console();logs.setText(current.isEmpty()?"Belum ada output. Jalankan bot dari Dashboard.":current);previousLog=current;
+            String current=RunnerService.console();renderTerminal(current);previousLog=current;
             consoleScroll.post(()->consoleScroll.fullScroll(View.FOCUS_DOWN));
         }
         if(currentTab==1)scanProject();
@@ -506,7 +533,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA",24,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.14f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("RUNNER  0.10.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("RUNNER  0.11.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -579,13 +606,17 @@ public final class MainActivity extends Activity {
         TextView terminalTitle=text(">_  Console",16,FG);terminalTitle.setTypeface(Typeface.MONOSPACE);statusRow.addView(terminalTitle,new LinearLayout.LayoutParams(0,dp(36),1));terminalTitle.setGravity(Gravity.CENTER_VERTICAL);
         terminalState=tag("Idle",GREEN,0xff180e29);terminalState.setMaxWidth(dp(150));statusRow.addView(terminalState,new LinearLayout.LayoutParams(-2,-2));add(terminalCard,statusRow,-2);
         terminalProject=text("Belum ada proyek",12,MUTED);terminalProject.setMaxLines(2);add(terminalCard,terminalProject,-2);
-        LinearLayout fullActions=row();fullButton=button(fullActions,"Fullscreen",()->{fullscreen=!fullscreen;applyFullscreen();});add(terminalCard,fullActions,-2);space(terminalCard,5);
+        LinearLayout fullActions=row();fullButton=button(fullActions,"Fullscreen",()->{fullscreen=!fullscreen;applyFullscreen();});button(fullActions,"↓ Terbaru",()->consoleScroll.post(()->consoleScroll.fullScroll(View.FOCUS_DOWN)));add(terminalCard,fullActions,-2);space(terminalCard,4);
+        LinearLayout filterActions=row();problemFilter=button(filterActions,"Semua log",()->{terminalProblems=!terminalProblems;filterTerminal();});searchFilter=button(filterActions,"Cari log",this::searchTerminal);add(terminalCard,filterActions,-2);
+        TextView legend=text("",10,MUTED);android.text.SpannableStringBuilder dots=new android.text.SpannableStringBuilder();
+        String[] legendNames={"● Vyora  ","● Sukses  ","● Peringatan  ","● Error"};TerminalPalette.Kind[] kinds={TerminalPalette.Kind.VYORA,TerminalPalette.Kind.SUCCESS,TerminalPalette.Kind.WARN,TerminalPalette.Kind.ERROR};
+        for(int i=0;i<legendNames.length;i++){int b=dots.length();dots.append(legendNames[i]);dots.setSpan(new android.text.style.ForegroundColorSpan(kinds[i].color),b,dots.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);}legend.setText(dots);add(terminalCard,legend,-2);space(terminalCard,5);
         consoleScroll=new ScrollView(this);consoleScroll.setBackground(shape(0xff0b0814,0xff422b59,12));consoleScroll.setFillViewport(true);
         logs=text("Belum ada output. Jalankan bot dari Dashboard.",logFont,0xffdec8ff);logs.setTypeface(Typeface.MONOSPACE);logs.setTextIsSelectable(true);logs.setPadding(dp(12),dp(12),dp(12),dp(12));logs.setLineSpacing(dp(2),1f);consoleScroll.addView(logs);
         terminalCard.addView(consoleScroll,new LinearLayout.LayoutParams(-1,0,1));
         consoleScroll.setOnTouchListener((v,event)->{int a=event.getActionMasked();v.getParent().requestDisallowInterceptTouchEvent(a!=MotionEvent.ACTION_UP&&a!=MotionEvent.ACTION_CANCEL);return false;});
         space(terminalCard,8);LinearLayout io=row();stdin=input("Input console / pairing");io.addView(stdin,new LinearLayout.LayoutParams(0,dp(56),3));button(io,"Kirim",()->{RunnerService.input(stdin.getText().toString());stdin.setText("");},true);add(terminalCard,io,-2);
-        LinearLayout logActions=row();button(logActions,"Simpan log",this::pickLog);button(logActions,"Clear",()->{RunnerService.clear();logs.setText("Log dikosongkan.");});stopButtons.add(button(logActions,"Stop",this::stop));add(terminalCard,logActions,-2);
+        LinearLayout logActions=row();button(logActions,"Simpan log",this::pickLog);button(logActions,"Clear",()->{RunnerService.clear();previousLog="";renderTerminal("");});stopButtons.add(button(logActions,"Stop",this::stop));add(terminalCard,logActions,-2);
         terminalHost.addView(terminalCard,new LinearLayout.LayoutParams(-1,0,1));
 
         LinearLayout settings=card();section(settings,"Tampilan & terminal");
@@ -599,6 +630,9 @@ public final class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar bar){prefs.edit().putInt("consoleFont",logFont).apply();}
         });
         CheckBox follow=new CheckBox(this);follow.setText("Ikuti output baru saat di bagian bawah");follow.setTextColor(FG);follow.setChecked(followLog);add(settings,follow,-2);follow.setOnCheckedChangeListener((v,checked)->{followLog=checked;prefs.edit().putBoolean("followLog",checked).apply();});
+        CheckBox introEnabled=new CheckBox(this);introEnabled.setText("Video pembuka Vyora");introEnabled.setTextColor(FG);introEnabled.setButtonTintList(ColorStateList.valueOf(MINT));introEnabled.setChecked(prefs.getBoolean("introEnabled",true));add(settings,introEnabled,-2);
+        introEnabled.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("introEnabled",checked).apply());
+        LinearLayout introActions=row();button(introActions,"Putar intro",()->playIntro(false));add(settings,introActions,-2);
         add(screens[3],settings,-2);space(screens[3],12);
         LinearLayout about=card();section(about,"About VYORA");
         LinearLayout identity=row();identity.setGravity(Gravity.CENTER_VERTICAL);
@@ -607,9 +641,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.10.0 · Royal Violet Edition · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.11.0 · Royal Violet Edition · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.10.0",14,FG),-2);add(about,text("Smart Update lokal · Preview perubahan · Rollback source · Proteksi data",12,MUTED),-2);
+        add(about,text("Changelog 0.11.0",14,FG),-2);add(about,text("Video Royal Violet · Terminal berwarna · Cari & filter log · Smart Update lokal",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         panelMode=new PanelMode(screens[4]);
         bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
@@ -624,12 +658,12 @@ public final class MainActivity extends Activity {
         if(state!=null){backupName=state.getString("backupName");updateTarget=state.getString("updateTarget");fullscreen=state.getBoolean("fullscreen",false);}
         if(state==null){mark.setAlpha(.35f);mark.setScaleX(.9f);mark.setScaleY(.9f);mark.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start();}
         showTab(state!=null?state.getInt("tab",0):names.length==0?1:RunnerService.busy()?2:0);
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},10);
+        if(state==null&&prefs.getBoolean("introEnabled",true))root.post(()->{if(!isFinishing()&&!isDestroyed())playIntro(true);});else if(state==null)requestNotificationPermission();
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",currentTab);out.putBoolean("fullscreen",fullscreen);out.putString("backupName",backupName);out.putString("updateTarget",updateTarget);out.putBoolean("autoRestart",autoRestart.isChecked());if(pendingZip!=null){out.putString("zipUri",pendingZip.toString());out.putString("zipName",pendingName);}}
-    @Override protected void onDestroy(){if(panelMode!=null)panelMode.destroy();if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
+    @Override protected void onDestroy(){if(intro!=null){intro.cancel();intro=null;}if(panelMode!=null)panelMode.destroy();if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
     @Override protected void onStart(){super.onStart();handler.post(refresh);}
-    @Override protected void onStop(){handler.removeCallbacks(refresh);if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.background();super.onStop();}
+    @Override protected void onStop(){if(intro!=null){intro.cancel();intro=null;}handler.removeCallbacks(refresh);if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.background();super.onStop();}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     void loadProjects(String select){
         File[] folders=ProjectFiles.root(this).listFiles(f->f.isDirectory()&&!Files.isSymbolicLink(f.toPath())&&!f.getName().startsWith(".")&&new File(f,"package.json").isFile());

@@ -129,6 +129,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vyora-smart-update-test"
           javac -d "$RUNNER_TEMP/vyora-smart-update-test" app/src/main/java/id/vyora/runner/SmartUpdate.java tests/SmartUpdateTest.java
           java -cp "$RUNNER_TEMP/vyora-smart-update-test" id.vyora.runner.SmartUpdateTest
+      - name: Test Royal Violet terminal palette
+        run: |
+          mkdir -p "$RUNNER_TEMP/vyora-terminal-test"
+          javac -d "$RUNNER_TEMP/vyora-terminal-test" app/src/main/java/id/vyora/runner/TerminalPalette.java tests/TerminalPaletteTest.java
+          java -cp "$RUNNER_TEMP/vyora-terminal-test" id.vyora.runner.TerminalPaletteTest
+          test -s app/src/main/res/raw/vyora_intro.mp4
       - name: Test Pterodactyl endpoint validation
         run: |
           mkdir -p "$RUNNER_TEMP/vyora-panel-test"
