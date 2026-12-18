@@ -58,8 +58,12 @@ LICENSES="$ROOT/app/src/main/assets/licenses/media"
 mkdir -p "$OUT" "$LICENSES"
 for name in ffmpeg ffprobe; do
   bin="$WORK/ffmpeg/$name"
-  "$TOOL/llvm-readelf" -h "$bin" | grep -q AArch64
-  "$TOOL/llvm-readelf" -l "$bin" | grep -q '/system/bin/linker64'
+  echo "Verifying Android executable: $name"
+  "$TOOL/llvm-readelf" -h "$bin" > "$WORK/$name.header"
+  "$TOOL/llvm-readelf" -l "$bin" > "$WORK/$name.segments"
+  cat "$WORK/$name.header" "$WORK/$name.segments"
+  grep -q AArch64 "$WORK/$name.header"
+  grep -q '/system/bin/linker64' "$WORK/$name.segments"
   "$TOOL/llvm-strip" --strip-unneeded "$bin"
   install -m 755 "$bin" "$OUT/lib${name}_exec.so"
 done
