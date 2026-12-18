@@ -33,7 +33,7 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 
 public final class MainActivity extends Activity {
-    private static final int IMPORT=100, BACKUP=101, EXPORT_LOG=102, SMART_UPDATE=103;
+    private static final int IMPORT=100, BACKUP=101, EXPORT_LOG=102, SMART_UPDATE=105, INTRO_AUDIO=106;
     private final int BG=0xff100a1e, PANEL=0xff21142f, FG=0xfff5ecff, MUTED=0xffbcadcf, BORDER=0xff442c60, RED=0xffffa3bc, FIELD=0xff150e24;
     private int MINT=0xffb77aff, GREEN=0xffe0d5f5;
     private final int SUCCESS=0xff86e2ca;
@@ -47,6 +47,10 @@ public final class MainActivity extends Activity {
     private String terminalQuery="";
     private Button problemFilter,searchFilter;
     private VyoraIntro intro;
+    private LinearLayout clockCard,clockGrid;
+    private TextView introAudioLabel;
+    private Button chooseAudioButton,resetAudioButton;
+    private boolean audioImporting=false;
     private ImageView heroPortrait;
     private android.graphics.drawable.Animatable liveVyora;
     private int logFont=12;
@@ -149,8 +153,79 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},10);
     }
     private void playIntro(boolean startup){
-        if(intro!=null)intro.close();
-        intro=new VyoraIntro(this,()->{intro=null;if(currentTab==0){liveVyoraVisible(false);liveVyoraVisible(true);}if(startup)requestNotificationPermission();});
+        if(intro!=null)intro.cancel();
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        intro=new VyoraIntro(this,prefs.getBoolean("introSound",true),prefs.getInt("introVolume",65),IntroMusic.selected(this,prefs),()->{
+            intro=null;
+            View content=findViewById(android.R.id.content);
+            if(content!=null){content.setAlpha(.82f);content.animate().alpha(1f).setDuration(260).start();}
+            if(currentTab==0){liveVyoraVisible(false);liveVyoraVisible(true);}
+            if(startup)requestNotificationPermission();
+        });
+    }
+    private void pickIntroAudio(){
+        if(audioImporting)return;
+        try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*")
+                .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),INTRO_AUDIO);}
+        catch(ActivityNotFoundException e){toast("Pemilih audio tidak tersedia");}
+    }
+    private void importIntroAudio(Uri uri){
+        if(audioImporting)return;
+        audioImporting=true;refreshIntroAudioLabel();
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);String name=displayName(uri);
+        if("bot.zip".equals(name))name="Audio custom";
+        final String label=name;
+        new Thread(()->{
+            String result;
+            try{IntroMusic.importAudio(getApplicationContext(),prefs,uri,label);result="Lagu intro disimpan";}
+            catch(Exception e){result="Audio gagal dipilih. Lagu sebelumnya tetap.";}
+            final String message=result;
+            runOnUiThread(()->{audioImporting=false;if(!isDestroyed()){refreshIntroAudioLabel();toast(message);}});
+        },"vyora-intro-audio").start();
+    }
+    private void refreshIntroAudioLabel(){
+        if(introAudioLabel==null)return;
+        SharedPreferences p=getPreferences(MODE_PRIVATE);
+        File custom=IntroMusic.selected(this,p);
+        introAudioLabel.setText(audioImporting?"Menyalin audio…":custom==null?"Lagu bawaan · Royal Butterfly Awakening":p.getString(IntroMusic.NAME_KEY,"Audio custom"));
+        chooseAudioButton.setEnabled(!audioImporting);resetAudioButton.setEnabled(!audioImporting&&custom!=null);
+    }
+    private void refreshClocks(){
+        if(clockCard==null)return;
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        clockCard.setVisibility(prefs.getBoolean("worldClockVisible",true)?View.VISIBLE:View.GONE);
+        clockGrid.removeAllViews();
+        List<String> zones=WorldClock.selection(prefs.getString("worldClockZones",WorldClock.DEFAULT));
+        String fmt=WorldClock.timeFormat(prefs.getBoolean("worldClock24",true));
+        LinearLayout r=null;
+        for(int i=0;i<zones.size();i++){
+            if(i%2==0){r=row();add(clockGrid,r,-2);}
+            String zone=zones.get(i);
+            LinearLayout tile=column();tile.setPadding(dp(11),dp(10),dp(10),dp(10));tile.setBackground(shape(FIELD,BORDER,14));
+            add(tile,text(WorldClock.name(zone),13,GREEN),-2);space(tile,3);
+            TextClock clock=new TextClock(this);clock.setTimeZone(zone);clock.setFormat12Hour(fmt);clock.setFormat24Hour(fmt);
+            clock.setTextColor(FG);clock.setTypeface(Typeface.MONOSPACE);clock.setSingleLine(true);clock.setTextSize(19);
+            clock.setAutoSizeTextTypeUniformWithConfiguration(12,19,1,android.util.TypedValue.COMPLEX_UNIT_SP);add(tile,clock,32);
+            TextClock date=new TextClock(this);date.setTimeZone(zone);date.setFormat12Hour(WorldClock.dateFormat());date.setFormat24Hour(WorldClock.dateFormat());
+            date.setTextColor(MUTED);date.setTextSize(11);add(tile,date,-2);
+            LinearLayout.LayoutParams weight=new LinearLayout.LayoutParams(0,-2,1);weight.setMargins(dp(3),dp(3),dp(3),dp(3));r.addView(tile,weight);
+        }
+        if(zones.size()%2!=0&&r!=null)r.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+    }
+    private void chooseClockCities(){
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        List<String> current=WorldClock.selection(prefs.getString("worldClockZones",WorldClock.DEFAULT));
+        boolean[] checked=new boolean[WorldClock.ZONES.length];
+        for(int i=0;i<checked.length;i++)checked[i]=current.contains(WorldClock.ZONES[i]);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Jam dunia · pilih maks. "+WorldClock.MAX+" kota")
+            .setMultiChoiceItems(WorldClock.CITIES,checked,(d,w,on)->checked[w]=on)
+            .setNegativeButton("Batal",null).setPositiveButton("Simpan",null).create();
+        dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
+            List<String> selected=new ArrayList<>();for(int i=0;i<checked.length;i++)if(checked[i])selected.add(WorldClock.ZONES[i]);
+            if(selected.isEmpty()||selected.size()>WorldClock.MAX){toast("Pilih 1–"+WorldClock.MAX+" kota");return;}
+            prefs.edit().putString("worldClockZones",String.join(",",selected)).apply();refreshClocks();dialog.dismiss();
+        }));
+        dialog.show();
     }
     private String formatUptime(long millis){
         long sec=millis/1000;return String.format(Locale.US,"%02d:%02d:%02d",sec/3600,(sec/60)%60,sec%60);
@@ -551,7 +626,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA",24,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.14f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("RUNNER  0.11.1",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("RUNNER  0.12.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -594,6 +669,10 @@ public final class MainActivity extends Activity {
         LinearLayout c1=column(),c2=column();add(c1,text("CPU · %",12,MINT),-2);cpuTrend=new TrendView(MINT,"%",100);add(c1,cpuTrend,104);
         add(c2,text("RAM · MB",12,GREEN),-2);ramTrend=new TrendView(GREEN,"MB",128);add(c2,ramTrend,104);
         charts.addView(c1,new LinearLayout.LayoutParams(0,-2,1));charts.addView(c2,new LinearLayout.LayoutParams(0,-2,1));add(trends,charts,-2);add(screens[0],trends,-2);
+        clockCard=card();section(clockCard,"Jam dunia");
+        clockGrid=column();add(clockCard,clockGrid,-2);
+        LinearLayout clockActions=row();button(clockActions,"Pilih kota",this::chooseClockCities);add(clockCard,clockActions,-2);
+        space(screens[0],12);add(screens[0],clockCard,-2);refreshClocks();
 
         LinearLayout importCard=card();section(importCard,"Import proyek");
         LinearLayout fileWell=column();fileWell.setBackground(shape(FIELD,0xff563478,14));fileWell.setPadding(dp(13),dp(12),dp(13),dp(12));
@@ -652,8 +731,30 @@ public final class MainActivity extends Activity {
         backdrop.setOnCheckedChangeListener((v,checked)->{prefs.edit().putBoolean("royalBackdrop",checked).apply();if(checked)root.setBackground(new RoyalBackdrop());else root.setBackgroundColor(BG);});
         CheckBox introEnabled=new CheckBox(this);introEnabled.setText("Video pembuka Vyora");introEnabled.setTextColor(FG);introEnabled.setButtonTintList(ColorStateList.valueOf(MINT));introEnabled.setChecked(prefs.getBoolean("introEnabled",true));add(settings,introEnabled,-2);
         introEnabled.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("introEnabled",checked).apply());
-        LinearLayout introActions=row();button(introActions,"Putar intro",()->playIntro(false));add(settings,introActions,-2);
         add(screens[3],settings,-2);space(screens[3],12);
+        LinearLayout introSettings=card();section(introSettings,"Royal Butterfly · Intro");
+        CheckBox soundEnabled=new CheckBox(this);soundEnabled.setText("Suara video pembuka");soundEnabled.setTextColor(FG);soundEnabled.setButtonTintList(ColorStateList.valueOf(MINT));soundEnabled.setChecked(prefs.getBoolean("introSound",true));add(introSettings,soundEnabled,-2);
+        soundEnabled.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("introSound",checked).apply());
+        TextView volumeLabel=text("Volume intro · "+prefs.getInt("introVolume",65)+"%",14,FG);add(introSettings,volumeLabel,-2);
+        SeekBar volume=new SeekBar(this);volume.setMax(100);volume.setProgress(prefs.getInt("introVolume",65));volume.setContentDescription("Volume intro");add(introSettings,volume,48);
+        volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int value,boolean user){volumeLabel.setText("Volume intro · "+value+"%");if(user)prefs.edit().putInt("introVolume",value).apply();}
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+        });
+        introAudioLabel=text("",13,GREEN);introAudioLabel.setMaxLines(2);add(introSettings,introAudioLabel,-2);
+        LinearLayout musicActions=row();chooseAudioButton=button(musicActions,"Pilih lagu",this::pickIntroAudio,true);
+        resetAudioButton=button(musicActions,"Lagu bawaan",()->{if(!audioImporting){IntroMusic.reset(this,prefs);refreshIntroAudioLabel();}});add(introSettings,musicActions,-2);
+        add(introSettings,text("Audio custom disimpan privat, maks. 32 MB. Diputar dari awal selama intro.",11,MUTED),-2);
+        LinearLayout introActions=row();button(introActions,"Putar intro",()->playIntro(false));add(introSettings,introActions,-2);refreshIntroAudioLabel();
+        add(screens[3],introSettings,-2);space(screens[3],12);
+        LinearLayout clockSettings=card();section(clockSettings,"Jam dunia");
+        CheckBox clockVisible=new CheckBox(this);clockVisible.setText("Tampilkan di Dashboard");clockVisible.setTextColor(FG);clockVisible.setChecked(prefs.getBoolean("worldClockVisible",true));add(clockSettings,clockVisible,-2);
+        clockVisible.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("worldClockVisible",on).apply();refreshClocks();});
+        CheckBox clock24=new CheckBox(this);clock24.setText("Format digital 24 jam");clock24.setTextColor(FG);clock24.setChecked(prefs.getBoolean("worldClock24",true));add(clockSettings,clock24,-2);
+        clock24.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("worldClock24",on).apply();refreshClocks();});
+        LinearLayout clockSettingsActions=row();button(clockSettingsActions,"Ubah kota",this::chooseClockCities);add(clockSettings,clockSettingsActions,-2);
+        add(screens[3],clockSettings,-2);space(screens[3],12);
         LinearLayout about=card();section(about,"About VYORA");
         LinearLayout identity=row();identity.setGravity(Gravity.CENTER_VERTICAL);
         ImageView profile=characterImage();identity.addView(profile,new LinearLayout.LayoutParams(dp(86),dp(86)));
@@ -661,9 +762,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.11.1 · Royal Violet Edition · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.12.0 · Royal Butterfly Edition · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.11.1",14,FG),-2);add(about,text("Intro anime bergerak · Avatar hidup · Latar nebula · Terminal berwarna · Smart Update lokal",12,MUTED),-2);
+        add(about,text("Changelog 0.12.0",14,FG),-2);add(about,text("Intro Royal Butterfly 10 detik · Lagu custom · Jam dunia digital · Smart Update dan panel tetap",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         panelMode=new PanelMode(screens[4]);
         bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
@@ -812,6 +913,7 @@ public final class MainActivity extends Activity {
         if(request==PanelRemoteUi.UPLOAD||request==PanelRemoteUi.DOWNLOAD){if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.activityResult(request,result,data);return;}
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
+        if(request==INTRO_AUDIO){importIntroAudio(uri);return;}
         if(request==SMART_UPDATE){prepareSmartUpdate(uri);return;}
         if(request==IMPORT){
             if(loading||RunnerService.busy()){toast("Hentikan proses terlebih dahulu");return;}

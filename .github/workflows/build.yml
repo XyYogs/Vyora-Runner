@@ -142,6 +142,11 @@ jobs:
           java -cp "$RUNNER_TEMP/vyora-panel-test" id.vyora.runner.PanelEndpointTest
           java -cp "$RUNNER_TEMP/vyora-panel-test" id.vyora.runner.RemotePathTest
           java -cp "$RUNNER_TEMP/vyora-panel-test" id.vyora.runner.PanelProfileTest
+      - name: Test world clock zones and digital time format
+        run: |
+          mkdir -p "$RUNNER_TEMP/vyora-clock-test"
+          javac -d "$RUNNER_TEMP/vyora-clock-test" app/src/main/java/id/vyora/runner/WorldClock.java tests/WorldClockTest.java
+          java -cp "$RUNNER_TEMP/vyora-clock-test" id.vyora.runner.WorldClockTest
       - name: Patch and test Android npm lifecycle CLI
         run: |
           if test -f app/src/main/jniLibs/arm64-v8a/libnode_exec.so; then
