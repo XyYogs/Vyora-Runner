@@ -142,7 +142,7 @@ final class ProjectFiles {
     private static void backupWalk(File root, File f, ZipOutputStream out,BackupCounter counter,Progress progress) throws IOException {
         if(Files.isSymbolicLink(f.toPath()))return;
         if(f.isDirectory()){
-            if(!f.equals(root)&&(f.getName().equals("node_modules")||f.getName().equals(".git")))return;
+            if(!f.equals(root)&&(f.getName().equals("node_modules")||f.getName().equals(".git")||f.getName().equals(".vyora-smart-update")))return;
             File[] children=f.listFiles();
             if(children==null)throw new IOException("Folder tidak dapat dibaca: "+f.getName());
             Arrays.sort(children,Comparator.comparingInt(ProjectFiles::priority).thenComparing(File::getName));

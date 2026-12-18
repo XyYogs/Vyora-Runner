@@ -33,7 +33,7 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 
 public final class MainActivity extends Activity {
-    private static final int IMPORT=100, BACKUP=101, EXPORT_LOG=102;
+    private static final int IMPORT=100, BACKUP=101, EXPORT_LOG=102, SMART_UPDATE=103;
     private final int BG=0xff100a1e, PANEL=0xff21142f, FG=0xfff5ecff, MUTED=0xffbcadcf, BORDER=0xff442c60, RED=0xffffa3bc, FIELD=0xff150e24;
     private int MINT=0xffb77aff, GREEN=0xffe0d5f5;
     private final int SUCCESS=0xff86e2ca;
@@ -73,7 +73,7 @@ public final class MainActivity extends Activity {
     private Spinner projects;
     private ScrollView consoleScroll;
     private String[] names=new String[0];
-    private String previousLog="", backupName;
+    private String previousLog="", backupName, updateTarget;
     private boolean loading=false;
     private final Runnable refresh=new Runnable(){public void run(){
         boolean busy=RunnerService.busy();
@@ -98,7 +98,7 @@ public final class MainActivity extends Activity {
         autoRestart.setEnabled(!loading&&!busy);
         for(Button b:launchButtons)b.setEnabled(!loading&&!busy&&ready&&selected()!=null&&(panelMode==null||!panelMode.locked()));
         if(panelMode!=null)panelMode.tick(currentTab==4);
-        for(Button b:stopButtons)b.setEnabled(busy);
+        for(Button b:stopButtons)b.setEnabled(busy&&!RunnerService.maintenance());
         for(Button b:manageButtons)b.setEnabled(!loading&&!busy&&selected()!=null);
         refreshStats.setEnabled(!loading&&selected()!=null);
         emptyProject.setVisibility(selected()==null?View.VISIBLE:View.GONE);
@@ -506,7 +506,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA",24,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.14f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("RUNNER  0.9.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("RUNNER  0.10.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -567,6 +567,11 @@ public final class MainActivity extends Activity {
         LinearLayout statActions=row();refreshStats=button(statActions,"Perbarui info proyek",this::scanProject);add(projectTools,statActions,-2);
         LinearLayout fileActions=row();manageButtons.add(button(fileActions,"File manager",this::files));manageButtons.add(button(fileActions,"Backup ZIP",this::pickBackup));add(projectTools,fileActions,-2);
         LinearLayout manageActions=row();manageButtons.add(button(manageActions,"Ganti nama",this::renameProject));manageButtons.add(button(manageActions,"Hapus proyek",this::deleteProject));add(projectTools,manageActions,-2);
+        LinearLayout updateActions=row();
+        manageButtons.add(button(updateActions,"Smart Update",this::pickSmartUpdate,true));
+        manageButtons.add(button(updateActions,"Rollback",this::rollbackSmartUpdate));
+        add(projectTools,updateActions,-2);
+        add(projectTools,text("Update lokal: hanya source yang diizinkan; sesi, data, konfigurasi dan node_modules tetap.",11,MUTED),-2);
         add(screens[1],projectTools,-2);
 
         terminalHost=column();terminalHost.setPadding(dp(12),dp(4),dp(12),dp(8));root.addView(terminalHost,new LinearLayout.LayoutParams(-1,0,1));
@@ -602,9 +607,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.9.0 · Royal Violet Edition · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.10.0 · Royal Violet Edition · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.9.0",14,FG),-2);add(about,text("Profil multi-server · Live Console & File Manager · Key hanya di memori",12,MUTED),-2);
+        add(about,text("Changelog 0.10.0",14,FG),-2);add(about,text("Smart Update lokal · Preview perubahan · Rollback source · Proteksi data",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         panelMode=new PanelMode(screens[4]);
         bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
@@ -616,12 +621,12 @@ public final class MainActivity extends Activity {
         loadProjects(preferred);
         autoRestart.setChecked(state!=null?state.getBoolean("autoRestart",false):prefs.getBoolean("autoRestartDefault",false));
         autoRestart.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("autoRestartDefault",checked).apply());
-        if(state!=null){backupName=state.getString("backupName");fullscreen=state.getBoolean("fullscreen",false);}
+        if(state!=null){backupName=state.getString("backupName");updateTarget=state.getString("updateTarget");fullscreen=state.getBoolean("fullscreen",false);}
         if(state==null){mark.setAlpha(.35f);mark.setScaleX(.9f);mark.setScaleY(.9f);mark.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start();}
         showTab(state!=null?state.getInt("tab",0):names.length==0?1:RunnerService.busy()?2:0);
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},10);
     }
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",currentTab);out.putBoolean("fullscreen",fullscreen);out.putString("backupName",backupName);out.putBoolean("autoRestart",autoRestart.isChecked());if(pendingZip!=null){out.putString("zipUri",pendingZip.toString());out.putString("zipName",pendingName);}}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",currentTab);out.putBoolean("fullscreen",fullscreen);out.putString("backupName",backupName);out.putString("updateTarget",updateTarget);out.putBoolean("autoRestart",autoRestart.isChecked());if(pendingZip!=null){out.putString("zipUri",pendingZip.toString());out.putString("zipName",pendingName);}}
     @Override protected void onDestroy(){if(panelMode!=null)panelMode.destroy();if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
     @Override protected void onStart(){super.onStart();handler.post(refresh);}
     @Override protected void onStop(){handler.removeCallbacks(refresh);if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.background();super.onStop();}
@@ -646,6 +651,68 @@ public final class MainActivity extends Activity {
         String main=pkg.optString("main","index.js");entry.setText(main.isEmpty()?"index.js":main);
     }catch(Exception e){entry.setText("index.js");}}
     void pickZip(){if(loading||RunnerService.busy()){toast("Hentikan proses terlebih dahulu");return;}Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(i,IMPORT);}
+    void pickSmartUpdate(){
+        if(loading||RunnerService.busy()){toast("Stop bot dahulu");return;}
+        if(panelMode!=null&&panelMode.locked()){toast("Putuskan koneksi panel dahulu");return;}
+        updateTarget=selected();if(updateTarget==null){toast("Pilih proyek aktif");return;}
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(i,SMART_UPDATE);
+    }
+    void prepareSmartUpdate(Uri uri){
+        final String target=updateTarget;updateTarget=null;
+        if(target==null||!target.equals(selected())||loading||RunnerService.busy()||(panelMode!=null&&panelMode.locked())){toast("Pilih ulang proyek dan Smart Update");return;}
+        loading=true;showTab(1);importProgress.setVisibility(View.VISIBLE);importStatus.setText("Memeriksa ZIP update…");
+        new Thread(()->{
+            ProjectFiles.Stage stage=null;
+            try(InputStream in=getContentResolver().openInputStream(uri)){
+                if(in==null)throw new IOException("ZIP tidak bisa dibaca");
+                File project=ProjectFiles.safe(ProjectFiles.root(this),target);
+                if(SmartUpdate.needsRecovery(project))throw new IOException("Rollback update sebelumnya dahulu");
+                stage=ProjectFiles.stageZip(this,in,displayName(uri),(count,bytes)->progress("Memeriksa ZIP",count,bytes));
+                if(stage.candidates.size()!=1)throw new IOException("ZIP harus berisi satu proyek");
+                File source=stage.candidates.get(0);
+                org.json.JSONObject oldPkg=new org.json.JSONObject(new String(Files.readAllBytes(new File(project,"package.json").toPath()),StandardCharsets.UTF_8));
+                org.json.JSONObject newPkg=new org.json.JSONObject(new String(Files.readAllBytes(new File(source,"package.json").toPath()),StandardCharsets.UTF_8));
+                if(oldPkg.optString("name").isEmpty()||!oldPkg.optString("name").equals(newPkg.optString("name")))throw new IOException("Nama paket berbeda; import sebagai proyek baru agar tidak menimpa bot lain");
+                SmartUpdate.Plan plan=SmartUpdate.plan(project,source);
+                final ProjectFiles.Stage ready=stage;stage=null;
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing()){new Thread(ready::discard).start();return;}
+                    pendingStage=ready;importProgress.setVisibility(View.GONE);
+                    if(plan.changes.isEmpty()){pendingStage=null;new Thread(ready::discard).start();endImport("Tidak ada perubahan source yang diizinkan.");return;}
+                    Runnable cancel=()->{pendingStage=null;new Thread(ready::discard).start();endImport("Update dibatalkan.");};
+                    new AlertDialog.Builder(this).setTitle("Preview Smart Update • "+target).setMessage(plan.preview()+"\n\nGunakan SC tepercaya. File di luar daftar dan file lama yang tidak ada di ZIP tidak dihapus.")
+                        .setNegativeButton("Batal",(d,w)->cancel.run()).setOnCancelListener(d->cancel.run())
+                        .setPositiveButton("Backup & Update",(d,w)->{
+                            pendingStage=null;
+                            if(!target.equals(selected())||(panelMode!=null&&panelMode.locked())||!RunnerService.beginMaintenance()){cancel.run();return;}
+                            importProgress.setVisibility(View.VISIBLE);importStatus.setText("Mencadangkan source dan menerapkan update…");
+                            new Thread(()->{
+                                String message;
+                                try{SmartUpdate.apply(plan);message="Update berhasil: "+plan.changes.size()+" file. "+(plan.dependencies?"Manifest berubah; cek NPM Install sebelum Start.":"Manifest tidak berubah; node_modules dipertahankan.");}
+                                catch(Exception e){message="Update gagal: "+e.getMessage();}
+                                finally{ready.discard();RunnerService.endMaintenance();}
+                                final String result=message;runOnUiThread(()->endImport(result));
+                            },"vyora-smart-update").start();
+                        }).show();
+                });
+            }catch(Exception e){if(stage!=null)stage.discard();runOnUiThread(()->endImport("Update gagal: "+e.getMessage()));}
+        },"vyora-update-preview").start();
+    }
+    void rollbackSmartUpdate(){
+        if(loading||RunnerService.busy()||(panelMode!=null&&panelMode.locked())){toast("Stop bot dan putuskan panel dahulu");return;}
+        final String target=selected();if(target==null)return;
+        new AlertDialog.Builder(this).setTitle("Rollback update terakhir?").setMessage("Hanya source yang diubah Smart Update dikembalikan. Session, data serta node_modules tidak disentuh; dependency perlu dicek jika manifest berubah.")
+          .setNegativeButton("Batal",null).setPositiveButton("Rollback",(d,w)->{
+            if(!target.equals(selected())||!RunnerService.beginMaintenance()){toast("Proyek atau proses berubah");return;}
+            loading=true;importProgress.setVisibility(View.VISIBLE);importStatus.setText("Memulihkan source…");
+            new Thread(()->{String message;
+                try{message=SmartUpdate.rollback(ProjectFiles.safe(ProjectFiles.root(this),target))?"Rollback selesai. Cek dependency sebelum Start.":"Tidak ada update untuk dikembalikan.";}
+                catch(Exception e){message="Rollback belum selesai: "+e.getMessage();}
+                finally{RunnerService.endMaintenance();}
+                final String result=message;runOnUiThread(()->endImport(result));},"vyora-update-rollback").start();
+          }).show();
+    }
     void pickBackup(){if(loading||RunnerService.busy()){toast("Stop bot sebelum backup");return;}backupName=selected();if(backupName==null){toast("Pilih proyek");return;}new AlertDialog.Builder(this).setTitle("Backup privat").setMessage("Backup mencakup source, database dan session jika ada. Session bersifat rahasia; jangan bagikan ZIP.").setNegativeButton("Batal",null).setPositiveButton("Lanjut",(d,w)->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,backupName+"-backup.zip");startActivityForResult(i,BACKUP);}).show();}
     void pickLog(){
         String snapshot=RunnerService.console();if(snapshot.isEmpty()){toast("Belum ada log");return;}
@@ -691,6 +758,7 @@ public final class MainActivity extends Activity {
         if(request==PanelRemoteUi.UPLOAD||request==PanelRemoteUi.DOWNLOAD){if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.activityResult(request,result,data);return;}
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
+        if(request==SMART_UPDATE){prepareSmartUpdate(uri);return;}
         if(request==IMPORT){
             if(loading||RunnerService.busy()){toast("Hentikan proses terlebih dahulu");return;}
             if(pendingZip!=null&&!pendingZip.equals(uri)){
@@ -848,7 +916,7 @@ public final class MainActivity extends Activity {
         };
         if(operation.equals("version"))launch.run();else new AlertDialog.Builder(this).setTitle("Jalankan kode lokal?").setMessage("Kode dan script dependency dapat membaca file privat runner dan mengakses internet. Lanjutkan hanya untuk SC tepercaya.").setNegativeButton("Batal",null).setPositiveButton("Jalankan",(d,w)->launch.run()).show();
     }
-    void stop(){if(RunnerService.busy())startService(new Intent(this,RunnerService.class).setAction(RunnerService.ACTION_STOP));else toast("Tidak ada proses aktif");}
+    void stop(){if(RunnerService.maintenance()){toast("Tunggu Smart Update selesai");return;}if(RunnerService.busy())startService(new Intent(this,RunnerService.class).setAction(RunnerService.ACTION_STOP));else toast("Tidak ada proses aktif");}
     void files(){if(loading){toast("Tunggu proses ekstraksi atau backup selesai");return;}try{browse(selectedRoot(),selectedRoot());}catch(Exception e){toast(e.getMessage());}}
     void browse(File root,File dir){
         File[] children=dir.listFiles(f->!Files.isSymbolicLink(f.toPath()));if(children==null)return;Arrays.sort(children,Comparator.comparing(File::getName));

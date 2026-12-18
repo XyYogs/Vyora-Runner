@@ -13,7 +13,7 @@ public final class RunnerService extends Service {
     public static final String ACTION_RUN="id.vyora.runner.RUN", ACTION_STOP="id.vyora.runner.STOP";
     private static final Object LOCK=new Object();
     private static final StringBuilder LOG=new StringBuilder();
-    private static volatile boolean running=false, stopping=false;
+    private static volatile boolean running=false, stopping=false, maintenance=false;
     private static volatile java.lang.Process child;
     private static volatile String status="Idle", activeProject="", activeOperation="";
     private static volatile long startedAt=0;
@@ -26,7 +26,10 @@ public final class RunnerService extends Service {
     static MonitorSnapshot metrics(){return metrics;}
     static long uptime(){long t=startedAt;return t==0?0:Math.max(0,SystemClock.elapsedRealtime()-t);}
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
-    static boolean busy(){return running;}
+    static boolean busy(){return running||maintenance;}
+    static boolean maintenance(){return maintenance;}
+    static boolean beginMaintenance(){synchronized(LOCK){if(running||maintenance)return false;maintenance=true;status="Smart Update";return true;}}
+    static void endMaintenance(){synchronized(LOCK){maintenance=false;status="Idle";}}
     static String status(){return status;}
     static String console(){synchronized(LOCK){return LOG.toString();}}
     static void append(String s){synchronized(LOCK){LOG.append(s); if(LOG.length()>160000)LOG.delete(0,LOG.length()-120000);}}
@@ -41,9 +44,9 @@ public final class RunnerService extends Service {
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int id){
         if(i==null){stopSelf();return START_NOT_STICKY;}
-        if(ACTION_STOP.equals(i.getAction())){stopProcess(); return START_NOT_STICKY;}
+        if(ACTION_STOP.equals(i.getAction())){if(!maintenance)stopProcess(); return START_NOT_STICKY;}
         if(!ACTION_RUN.equals(i.getAction())){stopSelf();return START_NOT_STICKY;}
-        synchronized(LOCK){if(running){append("\n[Runner] Proses masih aktif.\n");return START_NOT_STICKY;}running=true;stopping=false;status="Preparing";retryCount=0;lastExit=Integer.MIN_VALUE;}
+        synchronized(LOCK){if(running||maintenance){append("\n[Runner] Proses masih aktif.\n");return START_NOT_STICKY;}running=true;stopping=false;status="Preparing";retryCount=0;lastExit=Integer.MIN_VALUE;}
         startForeground(41,notification("Menyiapkan proses"));
         final String project=i.getStringExtra("project"), operation=i.getStringExtra("operation"), entry=i.getStringExtra("entry");
         activeProject=project==null?"":project;
@@ -159,6 +162,7 @@ public final class RunnerService extends Service {
             if(!runtimeReady(this))throw new IOException("Runtime Node Android belum dipaketkan. Build dengan runtime pack terlebih dahulu.");
             File bin=runtimeBin(),dir=ProjectFiles.safe(ProjectFiles.root(this),name==null?"":name);
             if(!dir.isDirectory()||!new File(dir,"package.json").isFile())throw new IOException("Proyek tidak ditemukan");
+            if(SmartUpdate.needsRecovery(dir))throw new IOException("Smart Update belum selesai. Gunakan Rollback sebelum menjalankan bot.");
             ArrayList<String> args=new ArrayList<>();args.add(node(this).getAbsolutePath());
             if("install".equals(op)||"npmstart".equals(op)){
                 if(!npm(this).isFile())throw new IOException("npm runtime belum tersedia");
