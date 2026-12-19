@@ -18,6 +18,16 @@ final class VyoraIntro {
     private static final int MIDNIGHT=0xff10091e;
     private final Dialog dialog;
     private final VideoView video;
+    private final ProgressBar progress;
+    private final TextView caption;
+    private final Runnable updateProgress=new Runnable(){public void run(){
+        if(closed)return;
+        try{
+            int duration=video.getDuration();
+            if(started&&duration>0){progress.setIndeterminate(false);progress.setMax(duration);progress.setProgress(Math.min(duration,video.getCurrentPosition()));caption.setText("Royal Butterfly Awakening");}
+        }catch(RuntimeException ignored){}
+        handler.postDelayed(this,100);
+    }};
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable timeout=this::close;
     private final Runnable musicTimeout=this::fallbackMusic;
@@ -45,7 +55,12 @@ final class VyoraIntro {
         GradientDrawable bg=new GradientDrawable();bg.setColor(0xd938224f);bg.setCornerRadius(60);skip.setBackground(bg);
         FrameLayout.LayoutParams pos=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.END);
         int m=(int)(20*a.getResources().getDisplayMetrics().density+.5f);pos.setMargins(m,m,m,m);
-        root.addView(skip,pos);skip.setContentDescription("Lewati video pembuka Vyora");skip.setOnClickListener(v->close());
+        root.addView(skip,pos);
+        LinearLayout lower=new LinearLayout(a);lower.setOrientation(LinearLayout.VERTICAL);lower.setPadding(m,m/2,m,m);lower.setBackgroundColor(0x9910091e);
+        caption=new TextView(a);caption.setText("Menyiapkan Royal Butterfly Awakening…");caption.setTextColor(0xfff5eaff);caption.setTextSize(12);lower.addView(caption);
+        progress=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(true);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xffbd91ff));progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xffbd91ff));
+        progress.setContentDescription("Progres video pembuka");lower.addView(progress,new LinearLayout.LayoutParams(-1,Math.max(6,m/4)));
+        FrameLayout.LayoutParams foot=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);root.addView(lower,foot);skip.setContentDescription("Lewati video pembuka Vyora");skip.setOnClickListener(v->close());
         dialog.setContentView(root);dialog.setCancelable(true);
         dialog.setOnDismissListener(d->{cleanup();if(!a.isFinishing()&&!a.isDestroyed()&&!silent&&finished!=null)finished.run();});
         video.setOnPreparedListener(mp->{if(closed)return;videoPlayer=mp;videoReady=true;startWhenReady();});
@@ -53,7 +68,7 @@ final class VyoraIntro {
         video.setOnErrorListener((mp,what,extra)->{handler.post(this::close);return true;});
         dialog.show();
         Window w=dialog.getWindow();if(w!=null){w.setLayout(-1,-1);w.setNavigationBarColor(MIDNIGHT);w.setStatusBarColor(MIDNIGHT);w.setBackgroundDrawableResource(android.R.color.transparent);}
-        handler.postDelayed(timeout,15000);
+        handler.postDelayed(timeout,15000);handler.post(updateProgress);
         if(sound&&volume>0&&custom!=null&&custom.isFile()){
             try{
                 music=new MediaPlayer();

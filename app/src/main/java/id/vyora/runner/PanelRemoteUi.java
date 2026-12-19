@@ -50,6 +50,14 @@ final class PanelRemoteUi implements AutoCloseable {
         PanelConsole session=new PanelConsole(remote);console=session;
         LinearLayout layout=a.column();layout.setPadding(a.dp(16),a.dp(8),a.dp(16),a.dp(12));
         TextView status=a.text("Menghubungkan…",12,MINT);a.add(layout,status,-2);
+        final boolean[] reveal={false};
+        CheckBox show=new CheckBox(a);show.setText("Tampilkan data asli (privat)");show.setTextColor(GREEN);a.add(layout,show,-2);
+        show.setOnClickListener(v->{
+            if(!show.isChecked()){reveal[0]=false;return;}
+            show.setChecked(false);
+            new AlertDialog.Builder(a).setTitle("Tampilkan log asli?").setMessage("Dapat berisi nomor, email, token dan kode pairing. Jangan bagikan layar.")
+                .setNegativeButton("Batal",null).setPositiveButton("Tampilkan",(d,w)->{if(active()&&console==session){reveal[0]=true;show.setChecked(true);}}).show();
+        });
         ScrollView scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setBackground(a.shape(0xff100a1e,0xff442c60,8));
         TextView log=a.text("",12,GREEN);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8));scroll.addView(log);
         a.add(layout,scroll,Math.max(180,Math.min(400,(int)(a.getResources().getDisplayMetrics().heightPixels/a.getResources().getDisplayMetrics().density)-280)));
@@ -70,10 +78,10 @@ final class PanelRemoteUi implements AutoCloseable {
         AlertDialog d=new AlertDialog.Builder(a).setTitle("Console · "+target()).setView(layout).setNegativeButton("Tutup",null).create();
         d.setOnDismissListener(v->{session.close();if(console==session)console=null;});
         show(d);session.open();
-        handler.post(new Runnable(){String previous=null;public void run(){
+        handler.post(new Runnable(){String previous=null;boolean previousReveal=false;public void run(){
             if(!active()||console!=session||!d.isShowing())return;
             status.setText(session.state());send.setEnabled(!busy&&session.ready()&&permits("control.console"));cmd.setEnabled(permits("control.console"));
-            String current=session.snapshot();if(!current.equals(previous)){previous=current;boolean end=scroll.getChildAt(0).getBottom()-scroll.getHeight()-scroll.getScrollY()<a.dp(40);log.setText(TerminalStyle.render(current,false,""));if(end)scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}
+            String current=session.snapshot();if(!current.equals(previous)||previousReveal!=reveal[0]){previous=current;previousReveal=reveal[0];boolean end=scroll.getChildAt(0).getBottom()-scroll.getHeight()-scroll.getScrollY()<a.dp(40);log.setText(TerminalStyle.render(current,false,"",null,reveal[0],false));if(end)scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}
             handler.postDelayed(this,500);
         }});
     }
