@@ -122,6 +122,14 @@ final class SmartUpdate {
     static synchronized void apply(Plan plan)throws IOException{
         if(needsRecovery(plan.project.toFile()))throw new IOException("Update sebelumnya belum selesai. Rollback dahulu.");
         if(plan.changes.isEmpty())return;
+        long required=0;
+        for(Change c:plan.changes){
+            Path next=secure(plan.source,c.rel),old=secure(plan.project,c.rel);
+            required+=Files.size(next);
+            if(!c.before.equals("-"))required+=Files.size(old);
+        }
+        long free=plan.project.toFile().getUsableSpace();
+        if(free>0&&free<required+16L*1024*1024)throw new IOException("Ruang tidak cukup untuk update dan cadangan rollback.");
         Path home=history(plan.project);Files.createDirectories(home);
         Path journal=Files.createDirectory(home.resolve(String.format(Locale.ROOT,"%019d-%s",System.currentTimeMillis(),UUID.randomUUID())));
         Path originals=Files.createDirectory(journal.resolve("original"));

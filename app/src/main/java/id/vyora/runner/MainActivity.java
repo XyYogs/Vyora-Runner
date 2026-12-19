@@ -91,7 +91,7 @@ public final class MainActivity extends Activity {
             int tone=busy?SUCCESS:RunnerService.lastExit()!=Integer.MIN_VALUE&&RunnerService.lastExit()!=0?RED:MUTED;
             if(!state.contentEquals(status.getText()))status.setText(state);
             status.setTextColor(tone);
-            terminalState.setText(state);terminalState.setTextColor(tone);
+            terminalState.setText(busy&&"install".equals(RunnerService.activeOperation())?state+" · "+formatUptime(RunnerService.uptime()):state);terminalState.setTextColor(tone);
         }
         boolean ready=RunnerService.runtimeReady(MainActivity.this);
         runtime.setText(ready?"●  Node.js siap  ·  ARM64":"○  Runtime belum tersedia");
@@ -147,6 +147,25 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Cari pada terminal").setView(field)
           .setNegativeButton("Batal",null).setNeutralButton("Reset",(d,w)->{terminalQuery="";filterTerminal();})
           .setPositiveButton("Cari",(d,w)->{terminalQuery=field.getText().toString().trim();filterTerminal();}).show();
+    }
+    private boolean doctorRunning;
+    private void runDoctor(){
+        if(doctorRunning){toast("Pemeriksaan masih berjalan");return;}
+        if(loading||RunnerService.busy()){toast("Stop proses sebelum memeriksa runtime");return;}
+        doctorRunning=true;
+        final Context context=getApplicationContext();
+        new Thread(()->{
+            String report=RuntimeDoctor.inspect(context);
+            runOnUiThread(()->{
+                doctorRunning=false;
+                if(isDestroyed()||isFinishing())return;
+                new AlertDialog.Builder(this).setTitle("♔ VYORA Runtime Doctor").setMessage(report)
+                    .setNeutralButton("Salin laporan",(d,w)->{
+                        android.content.ClipboardManager clip=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                        clip.setPrimaryClip(ClipData.newPlainText("Runtime Doctor",report));toast("Laporan disalin");
+                    }).setPositiveButton("Tutup",null).show();
+            });
+        },"vyora-doctor").start();
     }
     private void requestNotificationPermission(){
         if(!isFinishing()&&!isDestroyed()&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
@@ -626,7 +645,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA",24,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.14f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("RUNNER  0.13.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("RUNNER  0.14.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -755,6 +774,19 @@ public final class MainActivity extends Activity {
         clock24.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("worldClock24",on).apply();refreshClocks();});
         LinearLayout clockSettingsActions=row();button(clockSettingsActions,"Ubah kota",this::chooseClockCities);add(clockSettings,clockSettingsActions,-2);
         add(screens[3],clockSettings,-2);space(screens[3],12);
+        LinearLayout health=card();section(health,"Runtime Doctor");
+        add(health,text("Periksa Node, npm, SQLite, FFmpeg, penyimpanan dan status notifikasi tanpa menjalankan proyek.",13,MUTED),-2);
+        LinearLayout doctorActions=row();button(doctorActions,"Periksa runtime",this::runDoctor,true);add(health,doctorActions,-2);
+        LinearLayout notificationActions=row();button(notificationActions,"Izin notifikasi",()->{
+            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestNotificationPermission();
+            else if(!getSystemService(NotificationManager.class).areNotificationsEnabled()) {
+                Intent i=new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName());startActivity(i);
+            }else toast("Notifikasi sudah diizinkan");
+        });add(health,notificationActions,-2);
+        CheckBox awake=new CheckBox(this);awake.setText("Jaga CPU aktif saat bot berjalan (opsional)");awake.setTextColor(FG);awake.setChecked(prefs.getBoolean("keepAwake",false));add(health,awake,-2);
+        awake.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("keepAwake",on).apply());
+        add(health,text("Berlaku saat Start/NPM Start berikutnya. Dapat menambah konsumsi baterai; tidak menjamin bebas dari penghentian Android.",11,MUTED),-2);
+        add(screens[3],health,-2);space(screens[3],12);
         LinearLayout about=card();section(about,"About VYORA");
         LinearLayout identity=row();identity.setGravity(Gravity.CENTER_VERTICAL);
         ImageView profile=characterImage();identity.addView(profile,new LinearLayout.LayoutParams(dp(86),dp(86)));
@@ -762,9 +794,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.13.0 · Royal Butterfly Edition · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.14.0 · Royal Butterfly Edition · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.13.0",14,FG),-2);add(about,text("FFmpeg / FFprobe ARM64 · WebP & Opus · Intro, Smart Update dan panel tetap",12,MUTED),-2);
+        add(about,text("Changelog 0.14.0",14,FG),-2);add(about,text("Runtime Doctor · penyimpanan · opsi layar mati · keamanan · Smart Update",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         panelMode=new PanelMode(screens[4]);
         bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
@@ -1067,7 +1099,7 @@ public final class MainActivity extends Activity {
     void run(String operation){if(panelMode!=null&&panelMode.locked()){toast("Putuskan koneksi Panel sebelum menjalankan mode lokal.");return;}if(loading||RunnerService.busy()){toast("Proses lain masih aktif");return;}String name=selected();if(name==null){toast("Import ZIP dulu");return;}if(!RunnerService.runtimeReady(this)){toast("Runtime Node belum dipaketkan");return;}
         final String commandEntry=entry.getText().toString();final boolean auto=autoRestart.isChecked()&&operation.equals("start");
         Runnable launch=()->{if(panelMode!=null&&panelMode.locked()){toast("Putuskan koneksi Panel dahulu.");return;}if(loading||RunnerService.busy()){toast("Proses lain masih aktif");return;}
-            Intent i=new Intent(this,RunnerService.class).setAction(RunnerService.ACTION_RUN).putExtra("project",name).putExtra("operation",operation).putExtra("entry",commandEntry).putExtra("autoRestart",auto);
+            Intent i=new Intent(this,RunnerService.class).setAction(RunnerService.ACTION_RUN).putExtra("project",name).putExtra("operation",operation).putExtra("entry",commandEntry).putExtra("autoRestart",auto).putExtra("keepAwake",getPreferences(MODE_PRIVATE).getBoolean("keepAwake",false));
             startForegroundService(i);showTab(2);
         };
         if(operation.equals("version"))launch.run();else new AlertDialog.Builder(this).setTitle("Jalankan kode lokal?").setMessage("Kode dan script dependency dapat membaca file privat runner dan mengakses internet. Lanjutkan hanya untuk SC tepercaya.").setNegativeButton("Batal",null).setPositiveButton("Jalankan",(d,w)->launch.run()).show();

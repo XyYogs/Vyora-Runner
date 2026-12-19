@@ -182,6 +182,16 @@ jobs:
             app/src/main/assets/licenses/media
           key: ${{ steps.media.outputs.cache-primary-key }}
       - run: gradle --no-daemon assembleDebug
+      - name: Verify APK security and signing
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > "$RUNNER_TEMP/vyora-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/vyora-badging.txt"; then
+            echo "::error::APK must not be debuggable"
+            exit 1
+          fi
+          grep -q "versionName='0.14.0'" "$RUNNER_TEMP/vyora-badging.txt"
       - name: Verify media runtime inside APK
         run: |
           python3 - <<'PY'

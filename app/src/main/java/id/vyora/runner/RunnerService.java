@@ -15,6 +15,7 @@ public final class RunnerService extends Service {
     private static final StringBuilder LOG=new StringBuilder();
     private static volatile boolean running=false, stopping=false, maintenance=false;
     private static volatile java.lang.Process child;
+    private PowerManager.WakeLock wakeLock;
     private static volatile String status="Idle", activeProject="", activeOperation="";
     private static volatile long startedAt=0;
     private static volatile int retryCount=0, lastExit=Integer.MIN_VALUE;
@@ -52,6 +53,12 @@ public final class RunnerService extends Service {
         activeProject=project==null?"":project;
         activeOperation=operation==null?"":operation;
         final boolean auto=i.getBooleanExtra("autoRestart",false);
+        if(i.getBooleanExtra("keepAwake",false)&&("start".equals(operation)||"npmstart".equals(operation))){
+            try{
+                wakeLock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"VYORA:local-runner");
+                wakeLock.setReferenceCounted(false);wakeLock.acquire();
+            }catch(RuntimeException e){append("[Runner] Opsi jaga CPU aktif tidak tersedia.\n");}
+        }
         new Thread(()->execute(project,operation,entry,auto),"vyora-worker").start();
         return START_NOT_STICKY;
     }
@@ -144,6 +151,12 @@ public final class RunnerService extends Service {
                 append("[Runner] Batas auto restart tercapai. Periksa log sebelum mencoba lagi.\n");
         }catch(Exception e){if(!stopping){lastExit=1;append("\n[Runner] "+e.getMessage()+"\n");}}
         finally{
+            if(!stopping&&lastExit!=Integer.MIN_VALUE&&lastExit!=0){
+                getSharedPreferences("runtime_health",MODE_PRIVATE).edit()
+                    .putLong("failureTime",System.currentTimeMillis()).putInt("exit",lastExit)
+                    .putString("operation",Arrays.asList("install","start","npmstart","version").contains(op)?op:"unknown").apply();
+            }
+            releaseWake();
             synchronized(LOCK){child=null;startedAt=0;metrics=MonitorSnapshot.EMPTY;running=false;stopping=false;status="Idle";activeProject="";activeOperation="";}
             MAIN.post(()->{if(!running){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}});
         }
@@ -176,7 +189,7 @@ public final class RunnerService extends Service {
             if("install".equals(op)||"npmstart".equals(op)){
                 if(!npm(this).isFile())throw new IOException("npm runtime belum tersedia");
                 args.add(npm(this).getAbsolutePath());
-                if("install".equals(op)){warnNativeDependencies(dir);args.add("install");args.add("--no-audit");args.add("--no-fund");args.add("--foreground-scripts");}
+                if("install".equals(op)){if(dir.getUsableSpace()<64L*1024*1024)throw new IOException("Penyimpanan kosong kurang dari 64 MB; kosongkan ruang sebelum NPM Install.");warnNativeDependencies(dir);args.add("install");args.add("--no-audit");args.add("--no-fund");args.add("--foreground-scripts");}
                 else args.add("start");
             }else if("version".equals(op)){args.add("--version");}
             else{args.add(entryFile(dir,entry).getAbsolutePath());}
@@ -214,6 +227,7 @@ public final class RunnerService extends Service {
         }
     }
     private void stopProcess(){synchronized(LOCK){stopping=true;status="Stopping";LOCK.notifyAll();java.lang.Process p=child;if(p!=null){p.destroy();MAIN.postDelayed(()->{if(p.isAlive())p.destroyForcibly();},2500);}}}
-    @Override public void onDestroy(){if(running)stopProcess();super.onDestroy();}
+    private synchronized void releaseWake(){if(wakeLock!=null){if(wakeLock.isHeld())wakeLock.release();wakeLock=null;}}
+    @Override public void onDestroy(){if(running)stopProcess();releaseWake();super.onDestroy();}
 }
 
