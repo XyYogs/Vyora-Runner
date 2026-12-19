@@ -16,6 +16,8 @@ public final class RunnerService extends Service {
     private static volatile boolean running=false, stopping=false, maintenance=false;
     private static volatile java.lang.Process child;
     private PowerManager.WakeLock wakeLock;
+    private static volatile boolean wakeHeld;
+    static boolean wakeHeld(){return wakeHeld;}
     private static volatile String status="Idle", activeProject="", activeOperation="";
     private static volatile long startedAt=0;
     private static volatile int retryCount=0, lastExit=Integer.MIN_VALUE;
@@ -56,7 +58,7 @@ public final class RunnerService extends Service {
         if(i.getBooleanExtra("keepAwake",false)&&("start".equals(operation)||"npmstart".equals(operation))){
             try{
                 wakeLock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"VYORA:local-runner");
-                wakeLock.setReferenceCounted(false);wakeLock.acquire();
+                wakeLock.setReferenceCounted(false);wakeLock.acquire();wakeHeld=wakeLock.isHeld();
             }catch(RuntimeException e){append("[Runner] Opsi jaga CPU aktif tidak tersedia.\n");}
         }
         new Thread(()->execute(project,operation,entry,auto),"vyora-worker").start();
@@ -227,7 +229,7 @@ public final class RunnerService extends Service {
         }
     }
     private void stopProcess(){synchronized(LOCK){stopping=true;status="Stopping";LOCK.notifyAll();java.lang.Process p=child;if(p!=null){p.destroy();MAIN.postDelayed(()->{if(p.isAlive())p.destroyForcibly();},2500);}}}
-    private synchronized void releaseWake(){if(wakeLock!=null){if(wakeLock.isHeld())wakeLock.release();wakeLock=null;}}
+    private synchronized void releaseWake(){if(wakeLock!=null){if(wakeLock.isHeld())wakeLock.release();wakeLock=null;}wakeHeld=false;}
     @Override public void onDestroy(){if(running)stopProcess();releaseWake();super.onDestroy();}
 }
 

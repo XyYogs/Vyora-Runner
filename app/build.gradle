@@ -30,7 +30,25 @@ def prepareVyoraAssets = tasks.register('prepareVyoraAssets') {
         }
     }
 }
+// Release signing is opt-in. Never put credentials in source or build logs.
+def signingVars = ['VYORA_RELEASE_KEYSTORE','VYORA_RELEASE_STORE_PASSWORD','VYORA_RELEASE_KEY_ALIAS','VYORA_RELEASE_KEY_PASSWORD']
+def signingValues = signingVars.collectEntries { [(it): System.getenv(it)] }
+def signingReady = signingVars.every { signingValues[it] }
+if (signingVars.any { signingValues[it] } && !signingReady) {
+    throw new GradleException('Incomplete VYORA release signing configuration')
+}
+
 android {
+    signingConfigs {
+        if (signingReady) {
+            ownerRelease {
+                storeFile file(signingValues['VYORA_RELEASE_KEYSTORE'])
+                storePassword signingValues['VYORA_RELEASE_STORE_PASSWORD']
+                keyAlias signingValues['VYORA_RELEASE_KEY_ALIAS']
+                keyPassword signingValues['VYORA_RELEASE_KEY_PASSWORD']
+            }
+        }
+    }
     namespace 'id.vyora.runner'
     compileSdk 35
     sourceSets { main { assets.srcDirs = [stagedAssets.get().asFile] } }
@@ -38,15 +56,20 @@ android {
         applicationId 'id.vyora.runner'
         minSdk 26
         targetSdk 35
-        versionCode 18
-        versionName '0.14.0'
+        versionCode 19
+        versionName '0.15.0'
         ndk { abiFilters 'arm64-v8a' }
     }
     // Keep the existing debug signing convention for sideload testing, but
     // disable the Android debugger. A production release needs Yoga's own key.
     buildTypes {
         debug { debuggable false }
-        release { debuggable false; minifyEnabled true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') }
+        release {
+            debuggable false
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (signingReady) signingConfig signingConfigs.ownerRelease
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

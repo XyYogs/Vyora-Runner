@@ -33,7 +33,7 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 
 public final class MainActivity extends Activity {
-    private static final int IMPORT=100, BACKUP=101, EXPORT_LOG=102, SMART_UPDATE=105, INTRO_AUDIO=106;
+    private static final int IMPORT=100, BACKUP=101, EXPORT_LOG=102, SMART_UPDATE=105, INTRO_AUDIO=106, EXPORT_DOCTOR=107;
     private final int BG=0xff100a1e, PANEL=0xff21142f, FG=0xfff5ecff, MUTED=0xffbcadcf, BORDER=0xff442c60, RED=0xffffa3bc, FIELD=0xff150e24;
     private int MINT=0xffb77aff, GREEN=0xffe0d5f5;
     private final int SUCCESS=0xff86e2ca;
@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
     private Button[] tabs;
     private final List<Button> launchButtons=new ArrayList<>(),stopButtons=new ArrayList<>();
     private int currentTab=0;
-    private String pendingLog;
+    private String pendingLog, pendingDiagnostic;
     private Button uploadButton, extractButton, recoverButton;
     private ProgressBar importProgress;
     private Uri pendingZip;
@@ -155,17 +155,31 @@ public final class MainActivity extends Activity {
         doctorRunning=true;
         final Context context=getApplicationContext();
         new Thread(()->{
-            String report=RuntimeDoctor.inspect(context);
+            String report;
+            try{report=RuntimeDoctor.inspect(context);}catch(Exception e){report="Pemeriksaan gagal ("+e.getClass().getSimpleName()+")";}
+            final String snapshot=report;
             runOnUiThread(()->{
                 doctorRunning=false;
                 if(isDestroyed()||isFinishing())return;
-                new AlertDialog.Builder(this).setTitle("♔ VYORA Runtime Doctor").setMessage(report)
-                    .setNeutralButton("Salin laporan",(d,w)->{
-                        android.content.ClipboardManager clip=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
-                        clip.setPrimaryClip(ClipData.newPlainText("Runtime Doctor",report));toast("Laporan disalin");
-                    }).setPositiveButton("Tutup",null).show();
+                showDiagnostic(snapshot);
             });
         },"vyora-doctor").start();
+    }
+    private void quickHealth(){
+        try{showDiagnostic(RuntimeDoctor.deviceHealth(getApplicationContext()));}
+        catch(Exception e){toast("Kesehatan perangkat tidak tersedia");}
+    }
+    private void showDiagnostic(String report){
+        new AlertDialog.Builder(this).setTitle("♔ VYORA Runtime Doctor").setMessage(report)
+            .setNeutralButton("Salin",(d,w)->{
+                android.content.ClipboardManager clip=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                clip.setPrimaryClip(ClipData.newPlainText("Runtime Doctor",report));toast("Laporan disalin");
+            }).setNegativeButton("Simpan",(d,w)->{
+                pendingDiagnostic=report;
+                Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE)
+                    .putExtra(Intent.EXTRA_TITLE,"vyora-diagnostic-"+System.currentTimeMillis()+".txt");
+                startActivityForResult(i,EXPORT_DOCTOR);
+            }).setPositiveButton("Tutup",null).show();
     }
     private void requestNotificationPermission(){
         if(!isFinishing()&&!isDestroyed()&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
@@ -645,7 +659,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA",24,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.14f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("RUNNER  0.14.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("RUNNER  0.15.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -776,7 +790,7 @@ public final class MainActivity extends Activity {
         add(screens[3],clockSettings,-2);space(screens[3],12);
         LinearLayout health=card();section(health,"Runtime Doctor");
         add(health,text("Periksa Node, npm, SQLite, FFmpeg, penyimpanan dan status notifikasi tanpa menjalankan proyek.",13,MUTED),-2);
-        LinearLayout doctorActions=row();button(doctorActions,"Periksa runtime",this::runDoctor,true);add(health,doctorActions,-2);
+        LinearLayout doctorActions=row();button(doctorActions,"Periksa runtime",this::runDoctor,true);button(doctorActions,"Kesehatan HP",this::quickHealth,false);add(health,doctorActions,-2);
         LinearLayout notificationActions=row();button(notificationActions,"Izin notifikasi",()->{
             if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestNotificationPermission();
             else if(!getSystemService(NotificationManager.class).areNotificationsEnabled()) {
@@ -794,9 +808,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.14.0 · Royal Butterfly Edition · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.15.0 · Royal Butterfly Edition · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.14.0",14,FG),-2);add(about,text("Runtime Doctor · penyimpanan · opsi layar mati · keamanan · Smart Update",12,MUTED),-2);
+        add(about,text("Changelog 0.15.0",14,FG),-2);add(about,text("Diagnostik daya, suhu, RAM, sertifikat APK dan ekspor laporan aman",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         panelMode=new PanelMode(screens[4]);
         bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
@@ -943,7 +957,7 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==PanelRemoteUi.UPLOAD||request==PanelRemoteUi.DOWNLOAD){if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.activityResult(request,result,data);return;}
-        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(result!=RESULT_OK||data==null||data.getData()==null){if(request==EXPORT_DOCTOR)pendingDiagnostic=null;return;}
         Uri uri=data.getData();
         if(request==INTRO_AUDIO){importIntroAudio(uri);return;}
         if(request==SMART_UPDATE){prepareSmartUpdate(uri);return;}
@@ -955,6 +969,15 @@ public final class MainActivity extends Activity {
             try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
             pendingZip=uri;pendingName=displayName(uri);zipLabel.setText(pendingName);
             importStatus.setText("ZIP dipilih. Tekan Extract / Unzip.");extractButton.setEnabled(true);
+        }
+        else if(request==EXPORT_DOCTOR){
+            String snapshot=pendingDiagnostic;pendingDiagnostic=null;
+            if(snapshot==null){toast("Ulangi pemeriksaan untuk menyimpan laporan");return;}
+            new Thread(()->{try(OutputStream out=getContentResolver().openOutputStream(uri)){
+                if(out==null)throw new IOException("Tujuan tidak dapat ditulis");
+                out.write(snapshot.getBytes(StandardCharsets.UTF_8));
+                runOnUiThread(()->toast("Laporan diagnostik tersimpan"));
+            }catch(Exception e){runOnUiThread(()->toast("Gagal menyimpan laporan"));}},"vyora-doctor-export").start();
         }
         else if(request==EXPORT_LOG){
             String snapshot=pendingLog==null?RunnerService.console():pendingLog;pendingLog=null;

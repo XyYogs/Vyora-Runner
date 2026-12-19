@@ -6,6 +6,10 @@ on:
         description: Build Android Node runtime or reuse a matching cache
         type: boolean
         default: true
+      release_signed:
+        description: Also build an owner-signed release (requires configured secrets)
+        type: boolean
+        default: false
   push:
     branches: [main]
 jobs:
@@ -111,7 +115,8 @@ jobs:
             test -f app/src/main/assets/npm/bin/npm-cli.js
             echo "Native runtime included; device compatibility yet to be tested."
           else
-            echo "::warning::Building preview APK only; no local native Node/npm runtime included."
+            echo "::error::Node runtime cache missing. Refusing to publish an incomplete APK."
+            exit 1
           fi
       - name: Test telemetry and restart policy
         run: |
@@ -191,7 +196,7 @@ jobs:
             echo "::error::APK must not be debuggable"
             exit 1
           fi
-          grep -q "versionName='0.14.0'" "$RUNNER_TEMP/vyora-badging.txt"
+          grep -q "versionName='0.15.0'" "$RUNNER_TEMP/vyora-badging.txt"
       - name: Verify media runtime inside APK
         run: |
           python3 - <<'PY'
@@ -234,4 +239,26 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-
+      - name: Build owner-signed release (opt-in)
+        if: github.event_name == 'workflow_dispatch' && inputs.release_signed && github.ref == 'refs/heads/main'
+        env:
+          VYORA_KEYSTORE_BASE64: ${{ secrets.VYORA_RELEASE_KEYSTORE_BASE64 }}
+          VYORA_RELEASE_STORE_PASSWORD: ${{ secrets.VYORA_RELEASE_STORE_PASSWORD }}
+          VYORA_RELEASE_KEY_ALIAS: ${{ secrets.VYORA_RELEASE_KEY_ALIAS }}
+          VYORA_RELEASE_KEY_PASSWORD: ${{ secrets.VYORA_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$VYORA_KEYSTORE_BASE64" && test -n "$VYORA_RELEASE_STORE_PASSWORD" && test -n "$VYORA_RELEASE_KEY_ALIAS" && test -n "$VYORA_RELEASE_KEY_PASSWORD" || { echo "::error::Release signing secrets are incomplete"; exit 1; }
+          umask 077
+          export VYORA_RELEASE_KEYSTORE="$RUNNER_TEMP/vyora-owner-signing.jks"
+          trap 'rm -f "$VYORA_RELEASE_KEYSTORE"' EXIT
+          printf '%s' "$VYORA_KEYSTORE_BASE64" | base64 --decode > "$VYORA_RELEASE_KEYSTORE"
+          unset VYORA_KEYSTORE_BASE64
+          gradle --no-daemon assembleRelease
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.release_signed && github.ref == 'refs/heads/main'
+        with:
+          name: VYORA-Runner-owner-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
