@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main]
+    branches: [main, 'fix/panel-power-0171']
 jobs:
   build:
     # Ubuntu 26.04 ships GCC 15, which breaks Node 22's V8 build.
