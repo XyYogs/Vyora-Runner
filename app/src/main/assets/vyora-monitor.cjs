@@ -24,7 +24,7 @@ if (dir && !globalThis[Symbol.for('vyora.monitor.active')]) {
     } catch {} // telemetry failure must never interrupt the bot
   }
   sample()
-  const timer = setInterval(sample, 1500)
+  const timer = setInterval(sample, process.env.VYORA_MONITOR_INTERVAL_MS === "3000" ? 3000 : 1500)
   timer.unref() // don't keep short-lived scripts alive
   process.once('exit', () => {
     try { fs.unlinkSync(final) } catch {}

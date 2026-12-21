@@ -88,7 +88,7 @@ public final class MainActivity extends Activity {
     private ScrollView consoleScroll;
     private String[] names=new String[0];
     private String previousLog="", backupName, updateTarget;
-    private boolean loading=false;
+    private boolean loading=false, lowResourceMode=false, uiActive=false;
     private final Runnable refresh=new Runnable(){public void run(){
         boolean busy=RunnerService.busy();
         if(loading){status.setText("Memproses…");status.setTextColor(MINT);}else{
@@ -103,7 +103,7 @@ public final class MainActivity extends Activity {
         runtime.setTextColor(ready?SUCCESS:MUTED);
         String welcome=greetingText();if(!welcome.contentEquals(greeting.getText()))greeting.setText(welcome);
         String hero=loading?"Vyora sedang menyiapkan proyekmu…":busy?("install".equals(RunnerService.activeOperation())?"Vyora sedang memasang dependensi…":"Vyora sedang menjaga prosesmu."):!ready?"Runtime belum tersedia.":selected()==null?"Pilih ZIP untuk memulai.":RunnerService.lastExit()!=Integer.MIN_VALUE&&RunnerService.lastExit()!=0?"Ada masalah. Yuk, periksa Terminal.":"Vyora siap menemanimu.";
-        if(!hero.contentEquals(heroStatus.getText())){heroStatus.setText(hero);heroStatus.setTextColor(!busy&&!loading&&RunnerService.lastExit()!=Integer.MIN_VALUE&&RunnerService.lastExit()!=0?RED:busy?SUCCESS:MUTED);if(currentTab==0&&heroPortrait!=null){heroPortrait.animate().cancel();heroPortrait.setAlpha(.8f);heroPortrait.animate().alpha(1f).setDuration(220).start();}}
+        if(!hero.contentEquals(heroStatus.getText())){heroStatus.setText(hero);heroStatus.setTextColor(!busy&&!loading&&RunnerService.lastExit()!=Integer.MIN_VALUE&&RunnerService.lastExit()!=0?RED:busy?SUCCESS:MUTED);if(!lowResourceMode&&currentTab==0&&heroPortrait!=null){heroPortrait.animate().cancel();heroPortrait.setAlpha(.8f);heroPortrait.animate().alpha(1f).setDuration(220).start();}}
         importProgressRow.setVisibility(importProgress.getVisibility()==View.VISIBLE?View.VISIBLE:View.GONE);
         uploadButton.setEnabled(!loading&&!busy);
         extractButton.setEnabled(pendingZip!=null&&!loading&&!busy);
@@ -139,7 +139,7 @@ public final class MainActivity extends Activity {
                 if(followLog&&atBottom)consoleScroll.post(()->consoleScroll.fullScroll(View.FOCUS_DOWN));
             }
         }
-        handler.postDelayed(this,500);
+        if(uiActive)handler.postDelayed(this,LitePolicy.refreshMs(lowResourceMode,currentTab,loading||storageBusy||RunnerService.maintenance()));
     }};
     private String localState(boolean busy){
         if(!busy)return RunnerService.lastExit()==Integer.MIN_VALUE?"Siap / berhenti":RunnerService.lastExit()==0?"Proses selesai":"Proses gagal (Exit "+RunnerService.lastExit()+")";
@@ -311,13 +311,22 @@ public final class MainActivity extends Activity {
         if(currentTab==1)scanProject();
         if(currentTab==4&&panelMode!=null)panelMode.tick(true);
         page.post(()->page.scrollTo(0,0));
+        refreshNow();
+    }
+    private void refreshNow(){if(uiActive){handler.removeCallbacks(refresh);handler.post(refresh);}}
+    private void applyLiteMode(boolean enabled){
+        lowResourceMode=enabled;getPreferences(MODE_PRIVATE).edit().putBoolean("lowResourceMode",enabled).apply();
+        if(heroPortrait!=null){heroPortrait.animate().cancel();heroPortrait.setAlpha(1f);if(liveVyora!=null)liveVyora.stop();liveVyora=null;heroPortrait.setOnClickListener(null);heroPortrait.setClickable(false);heroPortrait.setImageResource(R.drawable.vyora_character);heroPortrait.setContentDescription("Ilustrasi karakter Vyora");if(!enabled)setupLiveVyora();liveVyoraVisible(uiActive&&currentTab==0);}
+        cpuTrend.clear();ramTrend.clear();lastTrendAt=0;
+        if(importProgressRow!=null&&importProgressRow.getChildCount()>0)importProgressRow.getChildAt(0).invalidate();
+        refreshNow();
     }
     private String greetingText(){
         int hour=Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         return hour<4?"Selamat malam!":hour<11?"Selamat pagi!":hour<15?"Selamat siang!":hour<18?"Selamat sore!":"Selamat malam!";
     }
     private void setupLiveVyora(){
-        if(Build.VERSION.SDK_INT<28||heroPortrait==null)return;
+        if(lowResourceMode||Build.VERSION.SDK_INT<28||heroPortrait==null)return;
         try{
             android.graphics.drawable.Drawable art=android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(getResources(),R.drawable.vyora_live));
             if(!(art instanceof android.graphics.drawable.AnimatedImageDrawable))return;
@@ -329,7 +338,7 @@ public final class MainActivity extends Activity {
         }catch(Exception ignored){heroPortrait.setImageResource(R.drawable.vyora_character);}
     }
     private void liveVyoraVisible(boolean visible){
-        if(Build.VERSION.SDK_INT>=28&&liveVyora!=null){if(visible){if(!liveVyora.isRunning())liveVyora.start();}else liveVyora.stop();}
+        if(Build.VERSION.SDK_INT>=28&&liveVyora!=null){if(visible&&!lowResourceMode){if(!liveVyora.isRunning())liveVyora.start();}else liveVyora.stop();}
     }
     private ImageView characterImage(){
         ImageView image=new ImageView(this);image.setImageResource(R.drawable.vyora_character);
@@ -342,7 +351,7 @@ public final class MainActivity extends Activity {
         @Override protected void onDraw(Canvas c){
             super.onDraw(c);float scale=Math.min(getWidth(),getHeight())/32f;
             c.save();c.translate(getWidth()/2f,getHeight()/2f);c.scale(scale,scale);
-            float flap=.55f+.45f*(float)Math.abs(Math.sin(SystemClock.uptimeMillis()/190.0));
+            float flap=lowResourceMode?1f:.55f+.45f*(float)Math.abs(Math.sin(SystemClock.uptimeMillis()/190.0));
             for(int side:new int[]{-1,1}){
                 c.save();c.scale(side*flap,1f);
                 Path upper=new Path();upper.moveTo(0,1);upper.cubicTo(3,-9,14,-14,13,-4);upper.cubicTo(12,2,5,4,0,1);upper.close();
@@ -351,7 +360,7 @@ public final class MainActivity extends Activity {
                 paint.setColor(GREEN);c.drawPath(lower,paint);c.restore();
             }
             paint.setColor(0xffe9d4ff);paint.setStrokeWidth(1.6f);paint.setStrokeCap(Paint.Cap.ROUND);c.drawLine(0,-4,0,6,paint);c.restore();
-            if(isShown())postInvalidateDelayed(55);
+            if(!lowResourceMode&&isShown())postInvalidateDelayed(55);
         }
     }
     /** Remote panel session. No credential persistence; local process and authenticated remote mode are mutually exclusive. */
@@ -631,9 +640,9 @@ public final class MainActivity extends Activity {
         if(!name.equals(trendProject)||uptime<lastTrendUptime){cpuTrend.clear();ramTrend.clear();trendProject=name;lastTrendAt=0;}
         lastTrendUptime=uptime;
         if(!busy||snap.processes==0){graphStatus.setText("Menunggu telemetri Node.js");}
-        else graphStatus.setText("Sampel setiap 2 detik · hingga 60 detik terakhir");
+        else graphStatus.setText(lowResourceMode?"Lite · sampel grafik sekitar 3 detik":"Sampel setiap 2 detik · hingga 60 detik terakhir");
         if(lastTrendAt>0&&now-lastTrendAt>6500){cpuTrend.clear();ramTrend.clear();}
-        if(now-lastTrendAt>=2000){lastTrendAt=now;
+        if(now-lastTrendAt>=LitePolicy.trendMs(lowResourceMode)){lastTrendAt=now;
             cpuTrend.push(busy&&snap.processes>0?snap.cpu:Double.NaN);
             ramTrend.push(busy&&snap.processes>0?snap.rss/1048576.0:Double.NaN);
         }
@@ -783,6 +792,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle state){super.onCreate(state);
         android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        lowResourceMode=prefs.getBoolean("lowResourceMode",false);
         if(prefs.getBoolean("mintTheme",false)){MINT=0xffe0d5f5;GREEN=0xffb77aff;}
         logFont=Math.max(10,Math.min(18,prefs.getInt("consoleFont",12)));
         followLog=prefs.getBoolean("followLog",true);
@@ -804,7 +814,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA RUNNER",20,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.035f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("0.17.3",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("0.17.4",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -930,6 +940,9 @@ public final class MainActivity extends Activity {
         LinearLayout clockSettingsActions=row();button(clockSettingsActions,"Ubah kota",this::chooseClockCities);add(clockSettings,clockSettingsActions,-2);
         add(screens[3],clockSettings,-2);space(screens[3],12);
         LinearLayout health=card();section(health,"Runtime Doctor");
+        CheckBox lite=new CheckBox(this);lite.setText("Lite Mode · hemat resource");lite.setTextColor(FG);lite.setButtonTintList(ColorStateList.valueOf(MINT));lite.setChecked(lowResourceMode);add(health,lite,-2);
+        add(health,text("Kurangi animasi dan refresh lokal. Telemetri lebih jarang setelah Start/NPM Start berikutnya. Fitur bot dan data tetap sama.",12,MUTED),-2);
+        lite.setOnCheckedChangeListener((v,on)->applyLiteMode(on));space(health,10);
         add(health,text("Periksa Node, npm, SQLite, FFmpeg, penyimpanan dan status notifikasi tanpa menjalankan proyek.",13,MUTED),-2);
         LinearLayout doctorActions=row();button(doctorActions,"Periksa runtime",this::runDoctor,true);button(doctorActions,"Kesehatan HP",this::quickHealth,false);add(health,doctorActions,-2);
         LinearLayout notificationActions=row();button(notificationActions,"Izin notifikasi",()->{
@@ -949,9 +962,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.17.3 · Royal Midnight · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.17.4 · Royal Midnight · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.17.3",14,FG),-2);add(about,text("Storage Manager · pembersihan cache npm aman · perbaikan panel tetap dipertahankan",12,MUTED),-2);
+        add(about,text("Changelog 0.17.4",14,FG),-2);add(about,text("Lite Mode opsional · refresh lokal dan telemetri lebih hemat · Storage Manager tetap tersedia",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         LinearLayout jumpA=row();button(jumpA,"Tampilan",()->jumpTo(settings));add(settingsJump,jumpA,-2);
         LinearLayout jumpB=row();button(jumpB,"Jam dunia",()->jumpTo(clockSettings));button(jumpB,"Runtime",()->jumpTo(health));button(jumpB,"Tentang",()->jumpTo(about));add(settingsJump,jumpB,-2);
@@ -971,14 +984,14 @@ public final class MainActivity extends Activity {
         autoRestart.setChecked(state!=null?state.getBoolean("autoRestart",false):prefs.getBoolean("autoRestartDefault",false));
         autoRestart.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("autoRestartDefault",checked).apply());
         if(state!=null){backupName=state.getString("backupName");updateTarget=state.getString("updateTarget");fullscreen=state.getBoolean("fullscreen",false);}
-        if(state==null){mark.setAlpha(.35f);mark.setScaleX(.9f);mark.setScaleY(.9f);mark.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start();}
+        if(state==null&&!lowResourceMode){mark.setAlpha(.35f);mark.setScaleX(.9f);mark.setScaleY(.9f);mark.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start();}
         showTab(state!=null?state.getInt("tab",0):RunnerService.busy()?2:0);
         if(state==null)requestNotificationPermission();
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",currentTab);out.putBoolean("fullscreen",fullscreen);out.putString("backupName",backupName);out.putString("updateTarget",updateTarget);out.putBoolean("autoRestart",autoRestart.isChecked());if(panelMode!=null){out.putString("panelDomain",panelMode.domain.getText().toString());out.putString("panelId",panelMode.id.getText().toString());out.putBoolean("panelLinked",panelMode.client!=null);}if(panelZip!=null){out.putString("panelZipUri",panelZip.toString());out.putString("panelZipName",panelZipName);}if(pendingZip!=null){out.putString("zipUri",pendingZip.toString());out.putString("zipName",pendingName);}}
     @Override protected void onDestroy(){liveVyoraVisible(false);if(panelMode!=null)panelMode.destroy();if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
-    @Override protected void onStart(){super.onStart();liveVyoraVisible(currentTab==0);handler.post(refresh);}
-    @Override protected void onStop(){liveVyoraVisible(false);handler.removeCallbacks(refresh);if(panelMode!=null){panelMode.hideKey();if(panelMode.remoteUi!=null)panelMode.remoteUi.background();}revealLog=false;if(logs!=null)renderTerminal(RunnerService.console());super.onStop();}
+    @Override protected void onStart(){super.onStart();uiActive=true;liveVyoraVisible(currentTab==0);refreshNow();}
+    @Override protected void onStop(){uiActive=false;liveVyoraVisible(false);handler.removeCallbacks(refresh);if(panelMode!=null){panelMode.hideKey();if(panelMode.remoteUi!=null)panelMode.remoteUi.background();}revealLog=false;if(logs!=null)renderTerminal(RunnerService.console());super.onStop();}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     void loadProjects(String select){
         File[] folders=ProjectFiles.root(this).listFiles(f->f.isDirectory()&&!Files.isSymbolicLink(f.toPath())&&!f.getName().startsWith(".")&&new File(f,"package.json").isFile());
@@ -1295,7 +1308,7 @@ public final class MainActivity extends Activity {
     void run(String operation){if(panelMode!=null&&panelMode.locked()){toast("Putuskan koneksi Panel sebelum menjalankan mode lokal.");return;}if(loading||RunnerService.busy()){toast("Proses lain masih aktif");return;}String name=selected();if(name==null){toast("Import ZIP dulu");return;}if(!RunnerService.runtimeReady(this)){toast("Runtime Node belum dipaketkan");return;}
         final String commandEntry=entry.getText().toString();final boolean auto=autoRestart.isChecked()&&operation.equals("start");
         Runnable launch=()->{if(panelMode!=null&&panelMode.locked()){toast("Putuskan koneksi Panel dulu.");return;}if(loading||RunnerService.busy()){toast("Proses lain masih aktif");return;}
-            Intent i=new Intent(this,RunnerService.class).setAction(RunnerService.ACTION_RUN).putExtra("project",name).putExtra("operation",operation).putExtra("entry",commandEntry).putExtra("autoRestart",auto).putExtra("keepAwake",getPreferences(MODE_PRIVATE).getBoolean("keepAwake",false));
+            Intent i=new Intent(this,RunnerService.class).setAction(RunnerService.ACTION_RUN).putExtra("project",name).putExtra("operation",operation).putExtra("entry",commandEntry).putExtra("autoRestart",auto).putExtra("keepAwake",getPreferences(MODE_PRIVATE).getBoolean("keepAwake",false)).putExtra("lowResourceMode",lowResourceMode);
             startForegroundService(i);showTab(2);
         };
         if(operation.equals("version"))launch.run();else new AlertDialog.Builder(this).setTitle("Jalankan kode lokal?").setMessage("Kode dan script dependency dapat membaca file privat runner dan mengakses internet. Lanjutkan hanya untuk SC tepercaya.").setNegativeButton("Batal",null).setPositiveButton("Jalankan",(d,w)->launch.run()).show();
@@ -1339,5 +1352,6 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(file.getName()).setView(scroll).setNegativeButton("Batal",null).setPositiveButton("Simpan",(d,w)->{try{if(loading||RunnerService.busy())throw new IOException("Proses sedang aktif");Files.write(file.toPath(),field.getText().toString().getBytes(StandardCharsets.UTF_8));toast("Tersimpan");}catch(Exception e){toast(e.getMessage());}}).show();
     }catch(Exception e){toast(e.getMessage());}}
 }
+
 
 
