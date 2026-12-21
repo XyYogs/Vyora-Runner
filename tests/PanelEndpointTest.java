@@ -12,7 +12,8 @@ public class PanelEndpointTest {
         try{PanelEndpoint.token("ptla_123456789012345678901");throw new AssertionError();}catch(IllegalArgumentException expected){}
         try{PanelEndpoint.token("ptlc_1234567890123456789\r\nX:a");throw new AssertionError();}catch(IllegalArgumentException expected){}
         check(PanelEndpoint.token("ptlc_123456789012345678901").startsWith("ptlc_"));
-        try{PanelEndpoint.signal("kill");throw new AssertionError();}catch(IllegalArgumentException expected){}
+        check(PanelEndpoint.signal("kill").equals("kill"));
+        try{PanelEndpoint.signal("delete");throw new AssertionError();}catch(IllegalArgumentException expected){}
         check(PanelEndpoint.explain(403).contains("403"));
         System.out.println("Panel endpoint, credential and control validation passed");
     }

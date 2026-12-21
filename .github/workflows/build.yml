@@ -150,6 +150,11 @@ jobs:
           java -cp "$RUNNER_TEMP/vyora-panel-test" id.vyora.runner.PanelEndpointTest
           java -cp "$RUNNER_TEMP/vyora-panel-test" id.vyora.runner.RemotePathTest
           java -cp "$RUNNER_TEMP/vyora-panel-test" id.vyora.runner.PanelProfileTest
+      - name: Test panel power policy and offline update guard
+        run: |
+          mkdir -p "$RUNNER_TEMP/vyora-power-test"
+          javac -d "$RUNNER_TEMP/vyora-power-test" app/src/main/java/id/vyora/runner/PanelPowerPolicy.java tests/PanelPowerPolicyTest.java
+          java -cp "$RUNNER_TEMP/vyora-power-test" id.vyora.runner.PanelPowerPolicyTest
       - name: Test world clock zones and digital time format
         run: |
           mkdir -p "$RUNNER_TEMP/vyora-clock-test"
@@ -199,7 +204,7 @@ jobs:
             echo "::error::APK must not be debuggable"
             exit 1
           fi
-          grep -q "versionName='0.17.0'" "$RUNNER_TEMP/vyora-badging.txt"
+          grep -q "versionName='0.17.1'" "$RUNNER_TEMP/vyora-badging.txt"
       - name: Verify media runtime inside APK
         run: |
           python3 - <<'PY'

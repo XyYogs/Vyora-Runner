@@ -349,16 +349,17 @@ public final class MainActivity extends Activity {
         private final ExecutorService worker=Executors.newSingleThreadExecutor();
         private EditText domain,key,id;
         private CheckBox showKey;
-        private TextView connection,serverName,serverState,cpu,ram,disk,panelUptime,message;
-        private Button connect,disconnect,refresh,start,stop,restart,consoleButton,filesButton,connectionDetail,smartUpdateButton;
+        private TextView connection,serverName,serverState,cpu,ram,disk,panelUptime,message,powerFeedback,smartStatus;
+        private Button connect,disconnect,refresh,start,stop,restart,kill,consoleButton,filesButton,connectionDetail,smartUpdateButton;
         private String lastPanelError;
         private PanelRemoteUi remoteUi;
         private final PanelProfiles profiles=new PanelProfiles(MainActivity.this);
         private Button saveProfile,selectProfile;
         private TextView profileStatus;
         private PanelClient client;private PanelClient.Details details;private PanelClient.Stats stats;
-        private boolean pending=false,powerPending=false,destroyed=false;
+        private boolean pending=false,powerPending=false,powerConfirming=false,destroyed=false;
         private int generation=0;private long nextPoll=0;
+        private String lastPowerSignal="",lastPowerResult="";private long lastPowerAt=0;
         PanelMode(LinearLayout screen){
             LinearLayout setup=card();section(setup,"Koneksi Pterodactyl");
             add(setup,text("Kelola server panel melalui Client API. Mode lokal tetap terpisah.",12,MUTED),-2);space(setup,12);
@@ -391,7 +392,8 @@ public final class MainActivity extends Activity {
             message=text("Hubungkan server untuk melihat status.",12,MUTED);space(monitor,5);add(monitor,message,-2);add(screen,monitor,-2);space(screen,12);
             LinearLayout controls=card();section(controls,"Power control");
             LinearLayout row=row();start=button(row,"Start",()->confirm("start"),true);stop=button(row,"Stop",()->confirm("stop"));restart=button(row,"Restart",()->confirm("restart"));add(controls,row,-2);
-            add(controls,text("Aksi ini mengubah keadaan server hosting, bukan proses Node lokal. Izin API server tetap berlaku.",11,MUTED),-2);
+            LinearLayout emergency=row();kill=button(emergency,"Stop Paksa",()->confirm("kill"));add(controls,emergency,-2);
+            powerFeedback=text("Aksi ini mengubah keadaan server hosting, bukan proses Node lokal. Izin API server tetap berlaku.",11,MUTED);add(controls,powerFeedback,-2);
             add(screen,controls,-2);space(screen,12);
             LinearLayout remoteTools=card();section(remoteTools,"Alat server remote");
             LinearLayout tools=row();consoleButton=button(tools,"Live console",()->{if(remoteUi!=null)remoteUi.openConsole();},true);
@@ -400,7 +402,8 @@ public final class MainActivity extends Activity {
             add(screen,remoteTools,-2);space(screen,12);
             LinearLayout updates=card();section(updates,"Smart Update · Server");
             add(updates,text("Update SC berbasis SHA-256. Stop server dahulu. Source lama dicadangkan; data privat dan dependency tidak ditimpa.",13,MUTED),-2);
-            space(updates,8);LinearLayout smart=row();smartUpdateButton=button(smart,"Pilih ZIP update",()->{if(remoteUi!=null)remoteUi.openSmartUpdate();},true);add(updates,smart,-2);
+            space(updates,8);LinearLayout smart=row();smartUpdateButton=button(smart,"Pilih ZIP update",this::smartUpdate,true);add(updates,smart,-2);
+            smartStatus=text("",12,MUTED);add(updates,smartStatus,-2);
             add(screen,updates,-2);render();
         }
         boolean locked(){return client!=null||pending;}
@@ -430,9 +433,18 @@ public final class MainActivity extends Activity {
             disconnect.setEnabled(client!=null&&!powerPending&&!remoteBusy);refresh.setEnabled(linked&&!pending&&!remoteBusy);
             consoleButton.setEnabled(linked&&!pending&&!remoteBusy&&details.has("websocket.connect"));
             filesButton.setEnabled(linked&&!pending&&!remoteBusy&&details.has("file.read"));
-            smartUpdateButton.setEnabled(linked&&!pending&&!remoteBusy&&PanelSmartUpdate.permitted(details)&&stats!=null&&"offline".equals(stats.state));
+            boolean updateAllowed=linked&&!pending&&!remoteBusy&&!powerConfirming&&PanelSmartUpdate.permitted(details)&&stats!=null&&!stats.suspended;
+            boolean offline=stats!=null&&PanelPowerPolicy.offlineForUpdate(stats.state,stats.suspended);
+            smartUpdateButton.setEnabled(updateAllowed&&(offline||can("stop")||"stopping".equals(stats.state)||"unknown".equals(stats.state)));
+            smartUpdateButton.setText(offline?"Pilih ZIP update":can("stop")?"Stop untuk Smart Update":"Cek status server");
+            smartStatus.setText(!linked?"Hubungkan server dahulu.":!PanelSmartUpdate.permitted(details)?"Izin file/archive belum lengkap. Periksa akun Client API.":stats==null?"Perbarui status dahulu.":stats.suspended?"Server ditangguhkan.":offline?"Server offline · siap memilih ZIP.":can("stop")?"Server masih "+stats.state+". Stop dahulu; setelah offline pilih ZIP.":"Tunggu offline atau periksa izin Stop. Smart Update tidak berjalan saat server aktif.");
             saveProfile.setEnabled(!pending&&!remoteBusy);selectProfile.setEnabled(!pending&&!remoteBusy);
-            start.setEnabled(can("start"));stop.setEnabled(can("stop"));restart.setEnabled(can("restart"));
+            start.setEnabled(can("start"));stop.setEnabled(can("stop"));restart.setEnabled(can("restart"));kill.setEnabled(can("kill"));
+            String state=stats==null?"unknown":stats.state;
+            String hint="starting".equals(state)?"Server masih starting. Stop/Restart tersedia sesuai izin; cek Live console jika status menetap.":"Start hanya saat offline; Stop Paksa hanya jika diperlukan.";
+            if(linked&&!details.allows("stop"))hint="Izin control.stop tidak tersedia. Periksa akun Client API.";
+            if(!lastPowerResult.isEmpty()){hint=lastPowerResult+"\nStatus aktual: "+state+". "+hint;if(lastPowerAt>0&&SystemClock.elapsedRealtime()-lastPowerAt>20000&&(("stop".equals(lastPowerSignal)||"kill".equals(lastPowerSignal))&&!"offline".equals(state)))hint+="\nServer belum offline. Cek console atau hubungi hosting; perintah tidak diulang otomatis.";}
+            powerFeedback.setText(hint);
             if(details==null){serverName.setText("Belum ada server terhubung");}else serverName.setText(details.name+" · "+details.id);
             if(stats==null){serverState.setText(linked?"Menunggu status server":"Hubungkan server untuk melihat resource");serverState.setTextColor(MUTED);cpu.setText("—");ram.setText("—");disk.setText("—");panelUptime.setText("—");}
             else{
@@ -483,7 +495,7 @@ public final class MainActivity extends Activity {
         private String bytes(long b){return b<0?"—":b>=1073741824L?String.format(Locale.US,"%.2f GB",b/1073741824.0):String.format(Locale.US,"%.1f MB",b/1048576.0);}
         private boolean can(String signal){
             if(client==null||details==null||stats==null||pending||stats.suspended||(remoteUi!=null&&remoteUi.occupied())||!details.allows(signal))return false;
-            return signal.equals("start")?"offline".equals(stats.state):"running".equals(stats.state);
+            return PanelPowerPolicy.stateAllows(signal,stats.state);
         }
         private void connect(){
             if(locked()||RunnerService.busy()||loading){toast("Stop mode lokal atau tunggu proses dulu.");return;}
@@ -491,7 +503,7 @@ public final class MainActivity extends Activity {
             try{c=new PanelClient(new PanelEndpoint(domain.getText().toString(),id.getText().toString()),key.getText().toString());}
             catch(IllegalArgumentException e){connection.setText(e.getMessage());connection.setTextColor(RED);return;}
             // Never persist or echo the key. Clear the input as soon as a session begins.
-            key.setText("");showKey.setChecked(false);clearPanelError();client=c;details=null;stats=null;pending=true;int ticket=++generation;
+            key.setText("");showKey.setChecked(false);clearPanelError();lastPowerResult="";lastPowerSignal="";lastPowerAt=0;client=c;details=null;stats=null;pending=true;int ticket=++generation;
             connection.setText("Menghubungkan…");connection.setTextColor(MINT);message.setText("Memeriksa akses server…");render();
             worker.submit(()->{
                 try{
@@ -508,7 +520,7 @@ public final class MainActivity extends Activity {
         void tick(boolean visible){
             if(destroyed)return;
             render();
-            if(visible&&client!=null&&details!=null&&!pending&&(remoteUi==null||!remoteUi.occupied())&&SystemClock.elapsedRealtime()>=nextPoll)query(true);
+            if(visible&&client!=null&&details!=null&&!pending&&!powerConfirming&&(remoteUi==null||!remoteUi.occupied())&&SystemClock.elapsedRealtime()>=nextPoll)query(true);
         }
         private void query(boolean automatic){
             if(client==null||details==null||pending||destroyed||(remoteUi!=null&&remoteUi.occupied()))return;
@@ -516,8 +528,8 @@ public final class MainActivity extends Activity {
             if(!automatic)message.setText("Memperbarui resource server…");
             worker.submit(()->{
                 try{
-                    PanelClient.Stats st=c.stats();
-                    runOnUiThread(()->{if(!valid(ticket,c))return;stats=st;pending=false;nextPoll=SystemClock.elapsedRealtime()+15000;
+                    PanelClient.Details current=automatic?null:c.details();PanelClient.Stats st=c.stats();
+                    runOnUiThread(()->{if(!valid(ticket,c))return;if(current!=null){closeRemote();details=current;remoteUi=new PanelRemoteUi(MainActivity.this,c,current);}stats=st;pending=false;nextPoll=SystemClock.elapsedRealtime()+15000;
                         clearPanelError();connection.setText("Terhubung · "+c.endpoint.origin);connection.setTextColor(SUCCESS);message.setText("Resource diperbarui dari panel.");render();});
                 }catch(Exception e){String err=friendlySummary(e);int code=e instanceof PanelClient.HttpError?((PanelClient.HttpError)e).status:0;
                     runOnUiThread(()->{if(!valid(ticket,c))return;panelError(e);stats=null;pending=false;nextPoll=SystemClock.elapsedRealtime()+60000;
@@ -525,26 +537,49 @@ public final class MainActivity extends Activity {
                 }
             });
         }
+        private void smartUpdate(){
+            if(client==null||details==null||stats==null||pending||powerConfirming||(remoteUi!=null&&remoteUi.occupied()))return;
+            if(!PanelSmartUpdate.permitted(details)){toast("Izin file/archive belum lengkap.");return;}
+            if(PanelPowerPolicy.offlineForUpdate(stats.state,stats.suspended)){
+                if(remoteUi!=null)remoteUi.openSmartUpdate();
+            }else if(can("stop")){
+                confirm("stop");
+            }else{
+                toast("Smart Update menunggu status offline. Periksa status/izin Stop.");
+                query(false);
+            }
+        }
         private void confirm(String signal){
-            if(!can(signal))return;
+            if(!can(signal)||powerConfirming)return;
             final PanelClient c=client;
-            new AlertDialog.Builder(MainActivity.this).setTitle(signal.substring(0,1).toUpperCase(Locale.ROOT)+signal.substring(1)+" server?")
-                .setMessage("Jalankan "+signal+" pada "+details.name+" ("+details.id+") di "+c.endpoint.origin+"?")
-                .setNegativeButton("Batal",null).setPositiveButton("Lanjut",(d,w)->{if(client==c&&can(signal))power(signal);else toast("Status atau sesi panel sudah berubah.");}).show();
+            powerConfirming=true;
+            boolean force="kill".equals(signal);
+            AlertDialog dialog=new AlertDialog.Builder(MainActivity.this).setTitle(force?"Stop paksa server?":signal.substring(0,1).toUpperCase(Locale.ROOT)+signal.substring(1)+" server?")
+                .setMessage("Server: "+details.name+" ("+details.id+") di "+c.endpoint.origin+"\nStatus: "+stats.state+
+                    (force?"\n\nProses akan dihentikan paksa; data yang belum tersimpan dapat hilang. Gunakan hanya jika Stop biasa tidak berhasil.":"stop".equals(signal)?"\nSmart Update baru dapat digunakan setelah status offline terverifikasi.":""))
+                .setNegativeButton("Batal",null).setPositiveButton(force?"Stop Paksa":"Lanjut",(d,w)->{
+                    powerConfirming=false;if(client==c&&can(signal))power(signal);else toast("Status atau sesi panel sudah berubah.");
+                }).create();
+            dialog.setOnDismissListener(d->{powerConfirming=false;render();});dialog.show();
         }
         private void power(String signal){
             if(!can(signal))return;
-            PanelClient c=client;int ticket=generation;pending=true;powerPending=true;stats=null;message.setText("Mengirim "+signal+" ke panel…");render();
+            PanelClient c=client;int ticket=generation;pending=true;powerPending=true;message.setText("Mengirim "+signal+" ke panel…");lastPowerSignal=signal;lastPowerAt=0;lastPowerResult="Memeriksa status dan izin "+signal+"…";render();
             worker.submit(()->{
-                String note;try{if(!"stop".equals(signal)&&details!=null&&details.has("file.read")&&PanelSmartUpdate.hasPendingRecovery(new PanelRemote(c)))throw new PanelClient.SafeError("Recovery Smart Update masih tertunda. Periksa file vyora-recovery di root sebelum Start.");c.power(signal);note="Perintah "+signal+" diterima panel. Status aktual akan diperbarui.";}
-                catch(Exception e){note=PanelClient.friendly(e)+" · Hasil aksi belum dipastikan. Perbarui status sebelum mengulang.";}
-                final String result=note;
-                runOnUiThread(()->{if(!valid(ticket,c))return;pending=false;powerPending=false;message.setText(result);nextPoll=SystemClock.elapsedRealtime()+3500;render();});
+                String note;boolean accepted=false;
+                try{
+                    PanelClient.Details current=c.details();PanelClient.Stats actual=c.stats();
+                    if(!PanelPowerPolicy.can(signal,actual.state,actual.suspended,current.allows(signal),false))throw new PanelClient.SafeError("Aksi "+signal+" tidak tersedia pada status/izin aktual ("+actual.state+").");
+                    if(PanelPowerPolicy.needsRecoveryCheck(signal)&&current.has("file.read")&&PanelSmartUpdate.hasPendingRecovery(new PanelRemote(c)))throw new PanelClient.SafeError("Recovery Smart Update masih tertunda. Periksa file vyora-recovery di root sebelum Start.");
+                    c.power(signal);accepted=true;note="Perintah "+signal+" diterima panel; hasil belum dipastikan.";
+                }catch(Exception e){note=PanelClient.friendly(e)+" · Perbarui status sebelum mengulang.";}
+                final String result=note;final boolean sent=accepted;
+                runOnUiThread(()->{if(!valid(ticket,c))return;pending=false;powerPending=false;stats=null;lastPowerResult=result;lastPowerAt=sent?SystemClock.elapsedRealtime():0;message.setText(result);nextPoll=SystemClock.elapsedRealtime()+1500;render();});
             });
         }
         private void disconnect(){
             if(powerPending||(remoteUi!=null&&remoteUi.occupied()))return;
-            closeRemote();generation++;if(client!=null)client.close();client=null;details=null;stats=null;pending=false;key.setText("");clearPanelError();
+            closeRemote();generation++;if(client!=null)client.close();client=null;details=null;stats=null;pending=false;powerConfirming=false;lastPowerResult="";lastPowerSignal="";lastPowerAt=0;key.setText("");clearPanelError();
             connection.setText("Koneksi diputus · server tetap berjalan sesuai statusnya");connection.setTextColor(MUTED);message.setText("Hubungkan lagi dengan Client API Key.");render();
         }
         void hideKey(){if(showKey!=null)showKey.setChecked(false);}
@@ -695,7 +730,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA RUNNER",20,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.035f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("0.17.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("0.17.1",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -833,9 +868,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.17.0 · Royal Midnight · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.17.1 · Royal Midnight · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.17.0",14,FG),-2);add(about,text("Royal Midnight UI · Smart Update panel · tanpa video pembuka",12,MUTED),-2);
+        add(about,text("Changelog 0.17.1",14,FG),-2);add(about,text("Power control starting/stopping · Smart Update offline · Royal Midnight UI",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         LinearLayout jumpA=row();button(jumpA,"Tampilan",()->jumpTo(settings));add(settingsJump,jumpA,-2);
         LinearLayout jumpB=row();button(jumpB,"Jam dunia",()->jumpTo(clockSettings));button(jumpB,"Runtime",()->jumpTo(health));button(jumpB,"Tentang",()->jumpTo(about));add(settingsJump,jumpB,-2);
