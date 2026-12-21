@@ -33,14 +33,14 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 
 public final class MainActivity extends Activity {
-    private static final int IMPORT=100, BACKUP=101, EXPORT_LOG=102, SMART_UPDATE=105, INTRO_AUDIO=106, EXPORT_DOCTOR=107;
-    private final int BG=0xff100a1e, PANEL=0xff21142f, FG=0xfff5ecff, MUTED=0xffbcadcf, BORDER=0xff442c60, RED=0xffffa3bc, FIELD=0xff150e24;
-    private int MINT=0xffb77aff, GREEN=0xffe0d5f5;
+    private static final int IMPORT=100, BACKUP=101, EXPORT_LOG=102, SMART_UPDATE=105, EXPORT_DOCTOR=107;
+    private final int BG=0xff10101d, PANEL=0xff1c1a2d, FG=0xfff6f1ff, MUTED=0xffbdb4d0, BORDER=0xff38334f, RED=0xffffa5b9, FIELD=0xff111120;
+    private int MINT=0xffc5a7ff, GREEN=0xffede4ff;
     private final int SUCCESS=0xff86e2ca;
     private TextView greeting,heroStatus;
     private LinearLayout importProgressRow;
     private PanelMode panelMode;
-    private LinearLayout projectCard,header,terminalHost;
+    private LinearLayout projectCard,header,terminalHost,heroCard;
     private TextView terminalProject,projectStats,dependencyStats,emptyProject,graphStatus,fontLabel,entryLabel;
     private Button fullButton,refreshStats;
     private boolean fullscreen=false,imeVisible=false,followLog=true,terminalProblems=false;
@@ -49,11 +49,7 @@ public final class MainActivity extends Activity {
     private boolean revealLog=false,compactLog=true;
 
     private Button problemFilter,searchFilter;
-    private VyoraIntro intro;
     private LinearLayout clockCard,clockGrid;
-    private TextView introAudioLabel;
-    private Button chooseAudioButton,resetAudioButton;
-    private boolean audioImporting=false;
     private ImageView heroPortrait;
     private android.graphics.drawable.Animatable liveVyora;
     private int logFont=12;
@@ -229,44 +225,6 @@ public final class MainActivity extends Activity {
         if(!isFinishing()&&!isDestroyed()&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},10);
     }
-    private void playIntro(boolean startup){
-        if(intro!=null)intro.cancel();
-        SharedPreferences prefs=getPreferences(MODE_PRIVATE);
-        intro=new VyoraIntro(this,prefs.getBoolean("introSound",true),prefs.getInt("introVolume",65),IntroMusic.selected(this,prefs),()->{
-            intro=null;
-            View content=findViewById(android.R.id.content);
-            if(content!=null){content.setAlpha(.82f);content.animate().alpha(1f).setDuration(260).start();}
-            if(currentTab==0){liveVyoraVisible(false);liveVyoraVisible(true);}
-            if(startup)requestNotificationPermission();
-        });
-    }
-    private void pickIntroAudio(){
-        if(audioImporting)return;
-        try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*")
-                .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),INTRO_AUDIO);}
-        catch(ActivityNotFoundException e){toast("Pemilih audio tidak tersedia");}
-    }
-    private void importIntroAudio(Uri uri){
-        if(audioImporting)return;
-        audioImporting=true;refreshIntroAudioLabel();
-        SharedPreferences prefs=getPreferences(MODE_PRIVATE);String name=displayName(uri);
-        if("bot.zip".equals(name))name="Audio custom";
-        final String label=name;
-        new Thread(()->{
-            String result;
-            try{IntroMusic.importAudio(getApplicationContext(),prefs,uri,label);result="Lagu intro disimpan";}
-            catch(Exception e){result="Audio gagal dipilih. Lagu sebelumnya tetap.";}
-            final String message=result;
-            runOnUiThread(()->{audioImporting=false;if(!isDestroyed()){refreshIntroAudioLabel();toast(message);}});
-        },"vyora-intro-audio").start();
-    }
-    private void refreshIntroAudioLabel(){
-        if(introAudioLabel==null)return;
-        SharedPreferences p=getPreferences(MODE_PRIVATE);
-        File custom=IntroMusic.selected(this,p);
-        introAudioLabel.setText(audioImporting?"Menyalin audio…":custom==null?"Lagu bawaan · Royal Butterfly Awakening":p.getString(IntroMusic.NAME_KEY,"Audio custom"));
-        chooseAudioButton.setEnabled(!audioImporting);resetAudioButton.setEnabled(!audioImporting&&custom!=null);
-    }
     private void refreshClocks(){
         if(clockCard==null)return;
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);
@@ -324,12 +282,13 @@ public final class MainActivity extends Activity {
         page.setVisibility(currentTab==2?View.GONE:View.VISIBLE);
         terminalHost.setVisibility(currentTab==2?View.VISIBLE:View.GONE);
         projectCard.setVisibility(currentTab<2?View.VISIBLE:View.GONE);
+        if(heroCard!=null)heroCard.setVisibility(currentTab==0?View.VISIBLE:View.GONE);
         applyFullscreen();
         screenTitle.setText(labels[currentTab]);
         for(int i=0;i<5;i++){
             screens[i].setVisibility(i==currentTab?View.VISIBLE:View.GONE);
             boolean selected=i==currentTab;
-            tabs[i].setBackground(touchSurface(selected?0xff392355:BG,selected?0xff704ca1:0,12));
+            tabs[i].setBackground(touchSurface(selected?0xff332a49:BG,selected?0xff69548a:0,16));
             tabs[i].setTextColor(selected?MINT:MUTED);
             tabs[i].setCompoundDrawablesWithIntrinsicBounds(null,new NavIcon(i,selected?MINT:MUTED),null,null);
             tabs[i].setSelected(selected);
@@ -391,7 +350,7 @@ public final class MainActivity extends Activity {
         private EditText domain,key,id;
         private CheckBox showKey;
         private TextView connection,serverName,serverState,cpu,ram,disk,panelUptime,message;
-        private Button connect,disconnect,refresh,start,stop,restart,consoleButton,filesButton,connectionDetail;
+        private Button connect,disconnect,refresh,start,stop,restart,consoleButton,filesButton,connectionDetail,smartUpdateButton;
         private String lastPanelError;
         private PanelRemoteUi remoteUi;
         private final PanelProfiles profiles=new PanelProfiles(MainActivity.this);
@@ -430,7 +389,7 @@ public final class MainActivity extends Activity {
             LinearLayout b=row();disk=metric(b,"Disk","—",GREEN);panelUptime=metric(b,"Uptime","—",FG);add(monitor,b,-2);
             LinearLayout reload=row();refresh=button(reload,"Perbarui status",()->query(false));add(monitor,reload,-2);
             message=text("Hubungkan server untuk melihat status.",12,MUTED);space(monitor,5);add(monitor,message,-2);add(screen,monitor,-2);space(screen,12);
-            LinearLayout controls=card();section(controls,"Kontrol server panel");
+            LinearLayout controls=card();section(controls,"Power control");
             LinearLayout row=row();start=button(row,"Start",()->confirm("start"),true);stop=button(row,"Stop",()->confirm("stop"));restart=button(row,"Restart",()->confirm("restart"));add(controls,row,-2);
             add(controls,text("Aksi ini mengubah keadaan server hosting, bukan proses Node lokal. Izin API server tetap berlaku.",11,MUTED),-2);
             add(screen,controls,-2);space(screen,12);
@@ -438,7 +397,11 @@ public final class MainActivity extends Activity {
             LinearLayout tools=row();consoleButton=button(tools,"Live console",()->{if(remoteUi!=null)remoteUi.openConsole();},true);
             filesButton=button(tools,"File manager",()->{if(remoteUi!=null)remoteUi.openFiles();});add(remoteTools,tools,-2);
             add(remoteTools,text("Akses mengikuti izin server. Transfer maks. 128 MB, edit teks maks. 1 MB. Jangan bagikan log atau session WhatsApp.",11,MUTED),-2);
-            add(screen,remoteTools,-2);render();
+            add(screen,remoteTools,-2);space(screen,12);
+            LinearLayout updates=card();section(updates,"Smart Update · Server");
+            add(updates,text("Update SC berbasis SHA-256. Stop server dahulu. Source lama dicadangkan; data privat dan dependency tidak ditimpa.",13,MUTED),-2);
+            space(updates,8);LinearLayout smart=row();smartUpdateButton=button(smart,"Pilih ZIP update",()->{if(remoteUi!=null)remoteUi.openSmartUpdate();},true);add(updates,smart,-2);
+            add(screen,updates,-2);render();
         }
         boolean locked(){return client!=null||pending;}
         private void panelError(Exception e){
@@ -467,6 +430,7 @@ public final class MainActivity extends Activity {
             disconnect.setEnabled(client!=null&&!powerPending&&!remoteBusy);refresh.setEnabled(linked&&!pending&&!remoteBusy);
             consoleButton.setEnabled(linked&&!pending&&!remoteBusy&&details.has("websocket.connect"));
             filesButton.setEnabled(linked&&!pending&&!remoteBusy&&details.has("file.read"));
+            smartUpdateButton.setEnabled(linked&&!pending&&!remoteBusy&&PanelSmartUpdate.permitted(details)&&stats!=null&&"offline".equals(stats.state));
             saveProfile.setEnabled(!pending&&!remoteBusy);selectProfile.setEnabled(!pending&&!remoteBusy);
             start.setEnabled(can("start"));stop.setEnabled(can("stop"));restart.setEnabled(can("restart"));
             if(details==null){serverName.setText("Belum ada server terhubung");}else serverName.setText(details.name+" · "+details.id);
@@ -572,7 +536,7 @@ public final class MainActivity extends Activity {
             if(!can(signal))return;
             PanelClient c=client;int ticket=generation;pending=true;powerPending=true;stats=null;message.setText("Mengirim "+signal+" ke panel…");render();
             worker.submit(()->{
-                String note;try{c.power(signal);note="Perintah "+signal+" diterima panel. Status aktual akan diperbarui.";}
+                String note;try{if(!"stop".equals(signal)&&details!=null&&details.has("file.read")&&PanelSmartUpdate.hasPendingRecovery(new PanelRemote(c)))throw new PanelClient.SafeError("Recovery Smart Update masih tertunda. Periksa file vyora-recovery di root sebelum Start.");c.power(signal);note="Perintah "+signal+" diterima panel. Status aktual akan diperbarui.";}
                 catch(Exception e){note=PanelClient.friendly(e)+" · Hasil aksi belum dipastikan. Perbarui status sebelum mengulang.";}
                 final String result=note;
                 runOnUiThread(()->{if(!valid(ticket,c))return;pending=false;powerPending=false;message.setText(result);nextPoll=SystemClock.elapsedRealtime()+3500;render();});
@@ -670,8 +634,8 @@ public final class MainActivity extends Activity {
     GradientDrawable shape(int fill,int stroke,int radius){GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
     GradientDrawable gradient(int from,int to,int stroke,int radius){GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{from,to});d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
     RippleDrawable touchSurface(int fill,int stroke,int radius){return new RippleDrawable(ColorStateList.valueOf(0x24ffffff),shape(fill,stroke,radius),shape(Color.WHITE,0,radius));}
-    LinearLayout card(){LinearLayout v=column();v.setPadding(dp(16),dp(15),dp(16),dp(15));v.setBackground(shape(PANEL,BORDER,18));return v;}
-    void section(LinearLayout parent,String label){TextView t=text(label,17,FG);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));add(parent,t,-2);space(parent,10);}
+    LinearLayout card(){LinearLayout v=column();v.setPadding(dp(18),dp(18),dp(18),dp(18));v.setBackground(gradient(PANEL,0xff181727,BORDER,22));return v;}
+    void section(LinearLayout parent,String label){TextView t=text(label,19,FG);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.BOLD));add(parent,t,-2);space(parent,10);}
     TextView tag(String label,int color,int fill){TextView t=text(label,11,color);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));t.setPadding(dp(9),dp(5),dp(9),dp(5));t.setBackground(shape(fill,0,8));return t;}
     Button button(LinearLayout r,String label,Runnable action){return button(r,label,action,false);}
     Button button(LinearLayout r,String label,Runnable action,boolean primary){
@@ -679,10 +643,10 @@ public final class MainActivity extends Activity {
         boolean stop=label.equals("Stop")||label.equals("Hapus proyek")||label.equals("Rollback");
         int tone=primary?ACCENT_INK:stop?RED:FG;
         b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xffb2a4c8,tone}));
-        StateListDrawable states=new StateListDrawable();states.addState(new int[]{-android.R.attr.state_enabled},shape(0xff21192e,0xff594968,12));
-        states.addState(new int[]{},primary?new RippleDrawable(ColorStateList.valueOf(0x22000000),gradient(MINT,GREEN,0,12),shape(Color.WHITE,0,12)):touchSurface(stop?0xff401c32:0xff493365,stop?0xffad5274:0xff77559e,12));
+        StateListDrawable states=new StateListDrawable();states.addState(new int[]{-android.R.attr.state_enabled},shape(0xff211f30,0xff38334f,14));
+        states.addState(new int[]{},primary?new RippleDrawable(ColorStateList.valueOf(0x22000000),gradient(MINT,GREEN,0,14),shape(Color.WHITE,0,12)):touchSurface(stop?0xff392131:0xff302941,stop?0xffad5274:0xff54476e,14));
         b.setBackground(states);b.setPadding(dp(5),0,dp(5),0);b.setMinHeight(0);b.setMinimumHeight(0);b.setMinWidth(0);b.setMinimumWidth(0);b.setStateListAnimator(null);
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(50),1);p.setMargins(dp(3),dp(3),dp(3),dp(3));r.addView(b,p);b.setOnClickListener(v->action.run());return b;
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.setMargins(dp(3),dp(3),dp(3),dp(3));r.addView(b,p);b.setOnClickListener(v->action.run());return b;
     }
     EditText input(String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setTextColor(FG);e.setHintTextColor(MUTED);e.setTextSize(13);e.setTypeface(Typeface.MONOSPACE);e.setPadding(dp(12),0,dp(12),0);e.setBackground(shape(FIELD,BORDER,10));return e;}
     private Button navButton(LinearLayout r,String label,int index){
@@ -728,16 +692,16 @@ public final class MainActivity extends Activity {
         LinearLayout head=row();header=head;head.setPadding(dp(18),dp(12),dp(18),dp(12));head.setGravity(Gravity.CENTER_VERTICAL);
         ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.runner_icon);mark.setScaleType(ImageView.ScaleType.FIT_CENTER);head.addView(mark,new LinearLayout.LayoutParams(dp(48),dp(48)));
         LinearLayout heading=column();heading.setPadding(dp(10),0,dp(5),0);
-        TextView title=text("VYORA",24,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.14f);add(heading,title,-2);
+        TextView title=text("VYORA RUNNER",20,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.035f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("RUNNER  0.16.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("0.17.0",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
-        screenTitle=text("Dashboard",28,FG);screenTitle.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));add(outer,screenTitle,-2);space(outer,12);
+        screenTitle=text("Dashboard",30,FG);screenTitle.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));add(outer,screenTitle,-2);space(outer,12);
 
-        projectCard=card();projectCard.setBackground(gradient(0xff36204e,0xff1c132d,0xff563478,20));LinearLayout projectHead=row();projectHead.setGravity(Gravity.CENTER_VERTICAL);
+        projectCard=card();projectCard.setBackground(gradient(0xff27243d,0xff1b192d,0xff51436b,22));LinearLayout projectHead=row();projectHead.setGravity(Gravity.CENTER_VERTICAL);
         projectCount=text("Proyek • 0",12,MUTED);projectHead.addView(projectCount,new LinearLayout.LayoutParams(0,-2,1));
         status=tag("Idle",MUTED,0xff180e29);status.setMaxLines(2);status.setMaxWidth(dp(160));projectHead.addView(status,new LinearLayout.LayoutParams(-2,-2));add(projectCard,projectHead,-2);
         projects=new Spinner(this,Spinner.MODE_DROPDOWN);projects.setBackgroundTintList(ColorStateList.valueOf(MINT));projects.setPopupBackgroundDrawable(shape(PANEL,BORDER,10));add(projectCard,projects,48);
@@ -747,16 +711,16 @@ public final class MainActivity extends Activity {
         add(outer,projectCard,-2);space(outer,14);
         screens=new LinearLayout[]{column(),column(),column(),column(),column()};for(int i=0;i<screens.length;i++)if(i!=2)add(outer,screens[i],-2);
 
-        LinearLayout hero=card();hero.setBackground(gradient(0xff392153,0xff21142f,0xff65418b,20));hero.setPadding(dp(14),dp(12),dp(12),dp(12));
+        LinearLayout hero=card();heroCard=hero;hero.setBackground(gradient(0xff452d70,0xff24233b,0xff7656a2,24));hero.setPadding(dp(14),dp(12),dp(12),dp(12));
         LinearLayout heroRow=row();heroRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout heroCopy=column();TextView heroLabel=text("✧  VYORA",11,GREEN);heroLabel.setLetterSpacing(.14f);add(heroCopy,heroLabel,-2);space(heroCopy,5);
-        greeting=text(greetingText(),19,FG);greeting.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));add(heroCopy,greeting,-2);space(heroCopy,5);
+        LinearLayout heroCopy=column();TextView heroLabel=text("ROYAL ASSISTANT",10,GREEN);heroLabel.setLetterSpacing(.14f);add(heroCopy,heroLabel,-2);space(heroCopy,5);
+        greeting=text(greetingText(),23,FG);greeting.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));add(heroCopy,greeting,-2);space(heroCopy,5);
         heroStatus=text("Vyora siap membantu menjalankan bot.",12,MUTED);add(heroCopy,heroStatus,-2);
         heroRow.addView(heroCopy,new LinearLayout.LayoutParams(0,-2,1));ImageView portrait=characterImage();heroPortrait=portrait;setupLiveVyora();
-        LinearLayout.LayoutParams portraitParams=new LinearLayout.LayoutParams(dp(84),dp(84));portraitParams.setMargins(dp(9),0,0,0);heroRow.addView(portrait,portraitParams);
-        add(hero,heroRow,-2);add(screens[0],hero,-2);space(screens[0],12);
+        LinearLayout.LayoutParams portraitParams=new LinearLayout.LayoutParams(dp(104),dp(104));portraitParams.setMargins(dp(9),0,0,0);heroRow.addView(portrait,portraitParams);
+        add(hero,heroRow,-2);LinearLayout.LayoutParams heroParams=new LinearLayout.LayoutParams(-1,-2);heroParams.bottomMargin=dp(14);outer.addView(hero,2,heroParams);
 
-        LinearLayout monitor=card();section(monitor,"Monitoring bot");
+        LinearLayout monitor=card();section(monitor,"Live monitoring");
         activeLabel=text("Tidak ada proses aktif",12,MUTED);add(monitor,activeLabel,-2);space(monitor,8);
         LinearLayout m1=row();cpuValue=metric(m1,"CPU · 1 core","—",MINT);memoryValue=metric(m1,"RAM RSS","—",GREEN);add(monitor,m1,-2);
         LinearLayout m2=row();uptimeValue=metric(m2,"Uptime","00:00:00",FG);retryValue=metric(m2,"Restart","0/3",FG);add(monitor,m2,-2);
@@ -791,7 +755,7 @@ public final class MainActivity extends Activity {
         importStatus=text("ZIP akan diekstrak ke penyimpanan privat aplikasi.",12,MUTED);space(importCard,6);add(importCard,importStatus,-2);
         LinearLayout recoveryActions=row();recoverButton=button(recoveryActions,"Pulihkan data backup",this::recoverBackup);recoverButton.setEnabled(false);space(importCard,8);add(importCard,recoveryActions,-2);
         add(screens[1],importCard,-2);space(screens[1],12);
-        LinearLayout projectTools=card();section(projectTools,"Kelola proyek");
+        LinearLayout projectTools=card();section(projectTools,"Workspace");
         projectStats=text("Belum ada proyek",14,FG);dependencyStats=text("Import ZIP untuk memulai.",12,MUTED);add(projectTools,projectStats,-2);add(projectTools,dependencyStats,-2);
         LinearLayout statActions=row();refreshStats=button(statActions,"Perbarui info proyek",this::scanProject);add(projectTools,statActions,-2);
         LinearLayout fileActions=row();manageButtons.add(button(fileActions,"File manager",this::files));manageButtons.add(button(fileActions,"Backup ZIP",this::pickBackup));add(projectTools,fileActions,-2);
@@ -802,7 +766,7 @@ public final class MainActivity extends Activity {
         add(projectTools,updateActions,-2);
         add(projectTools,text("Update lokal: hanya source yang diizinkan; sesi, data, konfigurasi dan node_modules tetap.",11,MUTED),-2);
         add(screens[1],projectTools,-2);space(screens[1],12);
-        LinearLayout danger=card();section(danger,"Aksi berisiko");
+        LinearLayout danger=card();section(danger,"Recovery & penghapusan");
         add(danger,text("Rollback mengembalikan source dari Smart Update terakhir. Hapus proyek menghapus seluruh data secara permanen.",12,MUTED),-2);
         LinearLayout dangerActions=row();manageButtons.add(button(dangerActions,"Rollback",this::rollbackSmartUpdate));manageButtons.add(button(dangerActions,"Hapus proyek",this::deleteProject));add(danger,dangerActions,-2);add(screens[1],danger,-2);
 
@@ -818,8 +782,8 @@ public final class MainActivity extends Activity {
         for(int i=0;i<legendNames.length;i++){final TerminalPalette.Kind kind=kinds[i];Button chip=button(legend,legendNames[i],()->{terminalProblems=false;terminalKind=terminalKind==kind?null:kind;filterTerminal();});chip.setTextColor(kind.color);chip.setTextSize(11);}
         add(terminalCard,legend,-2);
         space(terminalCard,5);
-        consoleScroll=new ScrollView(this);consoleScroll.setBackground(shape(0xff0b0814,0xff422b59,12));consoleScroll.setFillViewport(true);
-        logs=text("Belum ada output. Jalankan bot dari Dashboard.",logFont,0xffdec8ff);logs.setTypeface(Typeface.create("monospace",Typeface.NORMAL));logs.setTextIsSelectable(true);logs.setPadding(dp(12),dp(12),dp(12),dp(12));logs.setLineSpacing(dp(2),1f);consoleScroll.addView(logs);
+        consoleScroll=new ScrollView(this);consoleScroll.setBackground(shape(0xff0b0c17,0xff38334f,14));consoleScroll.setFillViewport(true);
+        logs=text("Belum ada output. Jalankan bot dari Dashboard.",logFont,0xffe3d8fa);logs.setTypeface(Typeface.create("monospace",Typeface.NORMAL));logs.setTextIsSelectable(true);logs.setPadding(dp(12),dp(12),dp(12),dp(12));logs.setLineSpacing(dp(2),1f);consoleScroll.addView(logs);
         terminalCard.addView(consoleScroll,new LinearLayout.LayoutParams(-1,0,1));
         consoleScroll.setOnTouchListener((v,event)->{int a=event.getActionMasked();v.getParent().requestDisallowInterceptTouchEvent(a!=MotionEvent.ACTION_UP&&a!=MotionEvent.ACTION_CANCEL);return false;});
         space(terminalCard,8);LinearLayout io=row();stdin=input("Input console / pairing");io.addView(stdin,new LinearLayout.LayoutParams(0,dp(56),3));button(io,"Kirim",()->{RunnerService.input(stdin.getText().toString());stdin.setText("");},true);add(terminalCard,io,-2);
@@ -841,25 +805,7 @@ public final class MainActivity extends Activity {
         CheckBox follow=new CheckBox(this);follow.setText("Ikuti output baru saat di bagian bawah");follow.setTextColor(FG);follow.setChecked(followLog);add(settings,follow,-2);follow.setOnCheckedChangeListener((v,checked)->{followLog=checked;prefs.edit().putBoolean("followLog",checked).apply();});
         CheckBox backdrop=new CheckBox(this);backdrop.setText("Latar nebula Royal Violet");backdrop.setTextColor(FG);backdrop.setButtonTintList(ColorStateList.valueOf(MINT));backdrop.setChecked(prefs.getBoolean("royalBackdrop",true));add(settings,backdrop,-2);
         backdrop.setOnCheckedChangeListener((v,checked)->{prefs.edit().putBoolean("royalBackdrop",checked).apply();if(checked)root.setBackground(new RoyalBackdrop());else root.setBackgroundColor(BG);});
-        CheckBox introEnabled=new CheckBox(this);introEnabled.setText("Video pembuka Vyora");introEnabled.setTextColor(FG);introEnabled.setButtonTintList(ColorStateList.valueOf(MINT));introEnabled.setChecked(prefs.getBoolean("introEnabled",true));add(settings,introEnabled,-2);
-        introEnabled.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("introEnabled",checked).apply());
         add(screens[3],settings,-2);space(screens[3],12);
-        LinearLayout introSettings=card();section(introSettings,"Royal Butterfly · Intro");
-        CheckBox soundEnabled=new CheckBox(this);soundEnabled.setText("Suara video pembuka");soundEnabled.setTextColor(FG);soundEnabled.setButtonTintList(ColorStateList.valueOf(MINT));soundEnabled.setChecked(prefs.getBoolean("introSound",true));add(introSettings,soundEnabled,-2);
-        soundEnabled.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("introSound",checked).apply());
-        TextView volumeLabel=text("Volume intro · "+prefs.getInt("introVolume",65)+"%",14,FG);add(introSettings,volumeLabel,-2);
-        SeekBar volume=new SeekBar(this);volume.setMax(100);volume.setProgress(prefs.getInt("introVolume",65));volume.setContentDescription("Volume intro");add(introSettings,volume,48);
-        volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar b,int value,boolean user){volumeLabel.setText("Volume intro · "+value+"%");if(user)prefs.edit().putInt("introVolume",value).apply();}
-            public void onStartTrackingTouch(SeekBar b){}
-            public void onStopTrackingTouch(SeekBar b){}
-        });
-        introAudioLabel=text("",13,GREEN);introAudioLabel.setMaxLines(2);add(introSettings,introAudioLabel,-2);
-        LinearLayout musicActions=row();chooseAudioButton=button(musicActions,"Pilih lagu",this::pickIntroAudio,true);
-        resetAudioButton=button(musicActions,"Lagu bawaan",()->{if(!audioImporting){IntroMusic.reset(this,prefs);refreshIntroAudioLabel();}});add(introSettings,musicActions,-2);
-        add(introSettings,text("Audio custom disimpan privat, maks. 32 MB. Diputar dari awal selama intro.",11,MUTED),-2);
-        LinearLayout introActions=row();button(introActions,"Putar intro",()->playIntro(false));add(introSettings,introActions,-2);refreshIntroAudioLabel();
-        add(screens[3],introSettings,-2);space(screens[3],12);
         LinearLayout clockSettings=card();section(clockSettings,"Jam dunia");
         CheckBox clockVisible=new CheckBox(this);clockVisible.setText("Tampilkan di Dashboard");clockVisible.setTextColor(FG);clockVisible.setChecked(prefs.getBoolean("worldClockVisible",true));add(clockSettings,clockVisible,-2);
         clockVisible.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("worldClockVisible",on).apply();refreshClocks();});
@@ -887,11 +833,11 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.16.0 · Royal Butterfly Edition · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.17.0 · Royal Midnight · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.16.0",14,FG),-2);add(about,text("Royal UX · status dinamis · privasi terminal · aksi proyek aman",12,MUTED),-2);
+        add(about,text("Changelog 0.17.0",14,FG),-2);add(about,text("Royal Midnight UI · Smart Update panel · tanpa video pembuka",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
-        LinearLayout jumpA=row();button(jumpA,"Tampilan",()->jumpTo(settings));button(jumpA,"Intro",()->jumpTo(introSettings));add(settingsJump,jumpA,-2);
+        LinearLayout jumpA=row();button(jumpA,"Tampilan",()->jumpTo(settings));add(settingsJump,jumpA,-2);
         LinearLayout jumpB=row();button(jumpB,"Jam dunia",()->jumpTo(clockSettings));button(jumpB,"Runtime",()->jumpTo(health));button(jumpB,"Tentang",()->jumpTo(about));add(settingsJump,jumpB,-2);
         panelMode=new PanelMode(screens[4]);
         bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
@@ -905,13 +851,13 @@ public final class MainActivity extends Activity {
         autoRestart.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("autoRestartDefault",checked).apply());
         if(state!=null){backupName=state.getString("backupName");updateTarget=state.getString("updateTarget");fullscreen=state.getBoolean("fullscreen",false);}
         if(state==null){mark.setAlpha(.35f);mark.setScaleX(.9f);mark.setScaleY(.9f);mark.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start();}
-        showTab(state!=null?state.getInt("tab",0):names.length==0?1:RunnerService.busy()?2:0);
-        if(state==null&&prefs.getBoolean("introEnabled",true))root.post(()->{if(!isFinishing()&&!isDestroyed())playIntro(true);});else if(state==null)requestNotificationPermission();
+        showTab(state!=null?state.getInt("tab",0):RunnerService.busy()?2:0);
+        if(state==null)requestNotificationPermission();
     }
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",currentTab);out.putBoolean("fullscreen",fullscreen);out.putString("backupName",backupName);out.putString("updateTarget",updateTarget);out.putBoolean("autoRestart",autoRestart.isChecked());if(pendingZip!=null){out.putString("zipUri",pendingZip.toString());out.putString("zipName",pendingName);}}
-    @Override protected void onDestroy(){liveVyoraVisible(false);if(intro!=null){intro.cancel();intro=null;}if(panelMode!=null)panelMode.destroy();if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
+    @Override protected void onDestroy(){liveVyoraVisible(false);if(panelMode!=null)panelMode.destroy();if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
     @Override protected void onStart(){super.onStart();liveVyoraVisible(currentTab==0);handler.post(refresh);}
-    @Override protected void onStop(){liveVyoraVisible(false);if(intro!=null){intro.cancel();intro=null;}handler.removeCallbacks(refresh);if(panelMode!=null){panelMode.hideKey();if(panelMode.remoteUi!=null)panelMode.remoteUi.background();}revealLog=false;if(logs!=null)renderTerminal(RunnerService.console());super.onStop();}
+    @Override protected void onStop(){liveVyoraVisible(false);handler.removeCallbacks(refresh);if(panelMode!=null){panelMode.hideKey();if(panelMode.remoteUi!=null)panelMode.remoteUi.background();}revealLog=false;if(logs!=null)renderTerminal(RunnerService.console());super.onStop();}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     void loadProjects(String select){
         File[] folders=ProjectFiles.root(this).listFiles(f->f.isDirectory()&&!Files.isSymbolicLink(f.toPath())&&!f.getName().startsWith(".")&&new File(f,"package.json").isFile());
@@ -1037,10 +983,9 @@ public final class MainActivity extends Activity {
     String displayName(Uri uri){try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())return c.getString(0);}catch(Exception ignored){}return "bot.zip";}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==PanelRemoteUi.UPLOAD||request==PanelRemoteUi.DOWNLOAD){if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.activityResult(request,result,data);return;}
+        if(request==PanelRemoteUi.UPLOAD||request==PanelRemoteUi.DOWNLOAD||request==PanelRemoteUi.SMART){if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.activityResult(request,result,data);return;}
         if(result!=RESULT_OK||data==null||data.getData()==null){if(request==EXPORT_DOCTOR)pendingDiagnostic=null;if(request==EXPORT_LOG)pendingLog=null;return;}
         Uri uri=data.getData();
-        if(request==INTRO_AUDIO){importIntroAudio(uri);return;}
         if(request==SMART_UPDATE){prepareSmartUpdate(uri);return;}
         if(request==IMPORT){
             if(loading||RunnerService.busy()){toast("Hentikan proses dulu");return;}

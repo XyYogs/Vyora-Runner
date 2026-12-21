@@ -52,7 +52,7 @@ final class PanelClient {
     boolean active(){return key!=null;}
     // Only explicitly implemented client API actions may use the bearer token.
     byte[] remote(String action,String method,String query,byte[] body,String type,int limit)throws Exception{
-        if(!Arrays.asList("/websocket","/files/list","/files/contents","/files/write","/files/rename","/files/delete","/files/decompress","/files/download","/files/upload","/command").contains(action))
+        if(!Arrays.asList("/websocket","/files/list","/files/contents","/files/write","/files/rename","/files/delete","/files/decompress","/files/compress","/files/download","/files/upload","/command").contains(action))
             throw new IllegalArgumentException("Endpoint tidak dikenal.");
         String auth=key;if(auth==null)throw new IOException("Koneksi sudah diputus.");
         HttpsURLConnection c=(HttpsURLConnection)new URL(endpoint.origin+"/api/client/servers/"+endpoint.server+action+(query==null?"":"?"+query)).openConnection();

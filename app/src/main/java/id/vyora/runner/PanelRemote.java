@@ -57,6 +57,21 @@ final class PanelRemote {
     void delete(String root,String name)throws Exception{
         body("/files/delete","POST",new JSONObject().put("root",RemotePath.path(root)).put("files",new JSONArray().put(RemotePath.name(name))));
     }
+    String compress(List<String> files)throws Exception{
+        JSONArray paths=new JSONArray();
+        for(String f:files){RemotePath.path("/"+f);paths.put(f);}
+        byte[] result=client.remote("/files/compress","POST",null,new JSONObject().put("root","/").put("files",paths).toString().getBytes(StandardCharsets.UTF_8),"application/json",TEXT_LIMIT);
+        Entry e=new Entry(new JSONObject(new String(result,StandardCharsets.UTF_8)).getJSONObject("attributes"));
+        if(!e.file||e.symlink||!e.archive()||e.size<=0)throw new PanelClient.SafeError("Backup panel tidak valid.");
+        return e.name;
+    }
+    void deletePaths(List<String> files)throws Exception{
+        for(int start=0;start<files.size();start+=100){
+            JSONArray paths=new JSONArray();
+            for(String f:files.subList(start,Math.min(start+100,files.size()))){RemotePath.path("/"+f);paths.put(f);}
+            body("/files/delete","POST",new JSONObject().put("root","/").put("files",paths));
+        }
+    }
     void unzip(String root,String name)throws Exception{
         body("/files/decompress","POST",new JSONObject().put("root",RemotePath.path(root)).put("file",RemotePath.name(name)));
     }

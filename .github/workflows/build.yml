@@ -134,13 +134,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vyora-smart-update-test"
           javac -d "$RUNNER_TEMP/vyora-smart-update-test" app/src/main/java/id/vyora/runner/SmartUpdate.java tests/SmartUpdateTest.java
           java -cp "$RUNNER_TEMP/vyora-smart-update-test" id.vyora.runner.SmartUpdateTest
+          javac -cp "$RUNNER_TEMP/vyora-smart-update-test" -d "$RUNNER_TEMP/vyora-smart-update-test" app/src/main/java/id/vyora/runner/PanelUpdate.java tests/PanelUpdateTest.java
+          java -cp "$RUNNER_TEMP/vyora-smart-update-test" id.vyora.runner.PanelUpdateTest
       - name: Test Royal Violet terminal palette
         run: |
           mkdir -p "$RUNNER_TEMP/vyora-terminal-test"
           javac -d "$RUNNER_TEMP/vyora-terminal-test" app/src/main/java/id/vyora/runner/TerminalPalette.java app/src/main/java/id/vyora/runner/LogPrivacy.java tests/TerminalPaletteTest.java tests/LogPrivacyTest.java
           java -cp "$RUNNER_TEMP/vyora-terminal-test" id.vyora.runner.TerminalPaletteTest
           java -cp "$RUNNER_TEMP/vyora-terminal-test" id.vyora.runner.LogPrivacyTest
-          test -s app/src/main/res/raw/vyora_intro.mp4
+          test ! -e app/src/main/res/raw/vyora_intro.mp4
       - name: Test Pterodactyl endpoint validation
         run: |
           mkdir -p "$RUNNER_TEMP/vyora-panel-test"
@@ -197,7 +199,7 @@ jobs:
             echo "::error::APK must not be debuggable"
             exit 1
           fi
-          grep -q "versionName='0.16.0'" "$RUNNER_TEMP/vyora-badging.txt"
+          grep -q "versionName='0.17.0'" "$RUNNER_TEMP/vyora-badging.txt"
       - name: Verify media runtime inside APK
         run: |
           python3 - <<'PY'
@@ -209,6 +211,7 @@ jobs:
                   assert struct.unpack_from('<H',data,18)[0] == 183, 'not ARM64'
                   assert b'/system/bin/linker64' in data, 'not an Android PIE executable'
               assert 'assets/licenses/media/SOURCE.txt' in apk.namelist()
+              assert not any('vyora_intro' in n for n in apk.namelist())
           PY
       - name: Verify bundled npm archive
         run: |

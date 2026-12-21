@@ -13,17 +13,19 @@ import java.util.concurrent.*;
 
 /** Dialogs belong to one verified panel session. No automatic mutation or retry. */
 final class PanelRemoteUi implements AutoCloseable {
-    static final int UPLOAD=103,DOWNLOAD=104;
-    private static final int FG=0xfff5ecff,MUTED=0xffbcadcf,MINT=0xffb77aff,GREEN=0xff86e2ca;
+    static final int UPLOAD=103,DOWNLOAD=104,SMART=108;
+    private static final int FG=0xfff6f1ff,MUTED=0xffbdb4d0,MINT=0xffc5a7ff,GREEN=0xff86e2ca;
     final MainActivity a;final PanelClient client;final PanelClient.Details details;final PanelRemote remote;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     final Handler handler=new Handler(Looper.getMainLooper());
     private boolean closed,busy;private AlertDialog dialog;
     private PanelConsole console;
+    private boolean smartPicking;
+    private File smartStage;
     private String pickRoot;private PanelRemote.Entry pickedEntry;
     PanelRemoteUi(MainActivity a,PanelClient c,PanelClient.Details d){this.a=a;client=c;details=d;remote=new PanelRemote(c);}
     boolean active(){return !closed&&!a.isDestroyed()&&client.active();}
-    boolean occupied(){return busy||pickRoot!=null||(dialog!=null&&dialog.isShowing());}
+    boolean occupied(){return busy||smartPicking||pickRoot!=null||(dialog!=null&&dialog.isShowing());}
     boolean permits(String p){return active()&&details.has(p);}
     String target(){return details.name+" · "+details.id;}
     private void show(AlertDialog d){if(!active())return;dialog=d;d.show();}
@@ -58,7 +60,7 @@ final class PanelRemoteUi implements AutoCloseable {
             new AlertDialog.Builder(a).setTitle("Tampilkan log asli?").setMessage("Dapat berisi nomor, email, token dan kode pairing. Jangan bagikan layar.")
                 .setNegativeButton("Batal",null).setPositiveButton("Tampilkan",(d,w)->{if(active()&&console==session){reveal[0]=true;show.setChecked(true);}}).show();
         });
-        ScrollView scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setBackground(a.shape(0xff100a1e,0xff442c60,8));
+        ScrollView scroll=new ScrollView(a);scroll.setFillViewport(true);scroll.setBackground(a.shape(0xff0b0c17,0xff38334f,14));
         TextView log=a.text("",12,GREEN);log.setTypeface(Typeface.MONOSPACE);log.setTextIsSelectable(true);log.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8));scroll.addView(log);
         a.add(layout,scroll,Math.max(180,Math.min(400,(int)(a.getResources().getDisplayMetrics().heightPixels/a.getResources().getDisplayMetrics().density)-280)));
         EditText cmd=a.input("Command server");cmd.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);cmd.setSaveEnabled(false);cmd.setFreezesText(false);cmd.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);a.add(layout,cmd,48);
@@ -153,6 +155,11 @@ final class PanelRemoteUi implements AutoCloseable {
         a.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,e.name),DOWNLOAD);
     }catch(Exception ex){pickRoot=null;pickedEntry=null;a.toast("Pemilih file tidak tersedia.");browse(root);}}
     void activityResult(int request,int result,Intent data){
+        if(request==SMART){
+            if(!active()||!smartPicking)return;smartPicking=false;
+            if(result==Activity.RESULT_OK&&data!=null&&data.getData()!=null)prepareSmart(data.getData());
+            return;
+        }
         if(!active()||pickRoot==null)return;
         String root=pickRoot;PanelRemote.Entry entry=pickedEntry;pickRoot=null;pickedEntry=null;
         if(result!=Activity.RESULT_OK||data==null||data.getData()==null){browse(root);return;}
@@ -183,6 +190,42 @@ final class PanelRemoteUi implements AutoCloseable {
             },v->{a.toast("Download tersimpan");browse(root);},()->browse(root));
         }else browse(root);
     }
+    void openSmartUpdate(){
+        if(!active()||occupied()||!PanelSmartUpdate.permitted(details))return;
+        confirm("Smart Update panel","Server harus offline. Runner akan membaca ZIP, mencadangkan source yang akan dibandingkan, dan menampilkan preview SHA-256. Jangan jalankan bot atau edit file dari panel lain selama proses ini.",()->{
+            smartPicking=true;try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),SMART);}
+            catch(Exception e){smartPicking=false;a.toast("Pemilih ZIP tidak tersedia.");}
+        },null);
+    }
+    private void clearSmart(){if(smartStage!=null){smartStage.delete();smartStage=null;}}
+    private void prepareSmart(Uri uri){
+        clearSmart();PanelSmartUpdate engine=new PanelSmartUpdate(remote,a.getCacheDir());
+        smartWork("Menganalisis Smart Update",p->{
+            File file=File.createTempFile("vyora-panel-source-",".zip",a.getCacheDir());smartStage=file;
+            try(InputStream in=a.getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(file)){
+                if(in==null)throw new IOException();PanelRemote.copy(in,out,PanelRemote.TRANSFER_LIMIT);
+            }
+            p.show("Memvalidasi ZIP dan menghitung SHA-256…");
+            return engine.prepare(PanelUpdate.inspect(file),p);
+        },plan->{
+            if(plan.changed.isEmpty()&&plan.added.isEmpty()){clearSmart();a.toast("Semua source sama. Tidak ada perubahan.");return;}
+            confirm("Preview Smart Update",plan.preview(),()->smartWork("Menerapkan Smart Update",p->engine.apply(plan,p),note->{clearSmart();show(new AlertDialog.Builder(a).setTitle("Update selesai").setMessage(note).setPositiveButton("Tutup",null).create());},this::clearSmart),this::clearSmart);
+        },this::clearSmart);
+    }
+    interface SmartWork<T>{T run(PanelUpdate.Progress p)throws Exception;}
+    private <T> void smartWork(String title,SmartWork<T> work,Done<T> done,Runnable cleanup){
+        if(!active()||busy)return;busy=true;
+        ProgressDialog progress=new ProgressDialog(a);progress.setTitle(title);progress.setMessage(target()+"\nMemulai…");progress.setCancelable(false);show(progress);
+        worker.submit(()->{
+            try{
+                T val=work.run(note->handler.post(()->{if(active()&&progress.isShowing())progress.setMessage(target()+"\n"+note);}));
+                handler.post(()->{busy=false;progress.dismiss();if(active())done.run(val);else cleanup.run();});
+            }catch(Exception e){
+                String reason=e instanceof PanelClient.HttpError||e instanceof PanelClient.SafeError?PanelClient.friendly(e):e instanceof IOException?"ZIP, backup atau transfer tidak dapat diverifikasi. Data tidak boleh dianggap berhasil diperbarui.":PanelClient.friendly(e);
+                handler.post(()->{busy=false;progress.dismiss();cleanup.run();if(active())show(new AlertDialog.Builder(a).setTitle("Smart Update belum selesai").setMessage(reason).setPositiveButton("Tutup",null).create());});
+            }
+        });
+    }
     void background(){if(console!=null){console.close();console=null;if(dialog!=null)dialog.dismiss();}}
-    @Override public void close(){closed=true;handler.removeCallbacksAndMessages(null);if(console!=null)console.close();console=null;if(dialog!=null)dialog.dismiss();worker.shutdownNow();pickRoot=null;pickedEntry=null;}
+    @Override public void close(){closed=true;handler.removeCallbacksAndMessages(null);if(console!=null)console.close();console=null;if(dialog!=null)dialog.dismiss();worker.shutdownNow();if(!busy)clearSmart();smartPicking=false;pickRoot=null;pickedEntry=null;}
 }
