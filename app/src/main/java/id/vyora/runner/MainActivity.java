@@ -42,7 +42,11 @@ public final class MainActivity extends Activity {
     private PanelMode panelMode;
     private LinearLayout projectCard,header,terminalHost,heroCard;
     private TextView terminalProject,projectStats,dependencyStats,emptyProject,graphStatus,fontLabel,entryLabel;
-    private Button fullButton,refreshStats;
+    private Button fullButton,refreshStats,storageScanButton,storageCleanButton;
+    private TextView storageSummary,storageBreakdown;
+    private LinearLayout storageCard;
+    private boolean storageBusy;
+    private StorageAudit.Report storageReport;
     private boolean fullscreen=false,imeVisible=false,followLog=true,terminalProblems=false;
     private String terminalQuery="";
     private TerminalPalette.Kind terminalKind;
@@ -111,6 +115,10 @@ public final class MainActivity extends Activity {
         for(Button b:stopButtons)b.setEnabled(busy&&!RunnerService.maintenance());
         for(Button b:manageButtons)b.setEnabled(!loading&&!busy&&selected()!=null);
         refreshStats.setEnabled(!loading&&selected()!=null);
+        if(storageScanButton!=null){
+            storageScanButton.setEnabled(!loading&&!storageBusy);
+            storageCleanButton.setEnabled(!loading&&!storageBusy&&!busy&&storageReport!=null&&storageReport.npmBytes>0&&(panelMode==null||!panelMode.locked()));
+        }
         emptyProject.setVisibility(selected()==null?View.VISIBLE:View.GONE);
         projects.setVisibility(selected()==null?View.GONE:View.VISIBLE);
         entry.setVisibility(selected()==null?View.GONE:View.VISIBLE);entryLabel.setVisibility(selected()==null?View.GONE:View.VISIBLE);
@@ -651,6 +659,52 @@ public final class MainActivity extends Activity {
                 last=true;px=x;py=y;}
         }
     }
+    private String sizeLabel(long bytes){
+        if(bytes>=1073741824L)return String.format(Locale.US,"%.2f GB",bytes/1073741824.0);
+        if(bytes>=1048576L)return String.format(Locale.US,"%.1f MB",bytes/1048576.0);
+        return String.format(Locale.US,"%.1f KB",bytes/1024.0);
+    }
+    private void scanStorage(){
+        if(loading||storageBusy)return;
+        storageBusy=true;storageReport=null;
+        storageScanButton.setEnabled(false);storageCleanButton.setEnabled(false);
+        storageSummary.setText("Mengukur penyimpanan…");storageBreakdown.setText("");
+        statWorker.submit(()->{
+            try{
+                File files=getFilesDir(),cache=getCacheDir();
+                StorageAudit.Report result=StorageAudit.scan(files,cache);
+                long free=files.getUsableSpace(),total=files.getTotalSpace();
+                runOnUiThread(()->{
+                    if(isDestroyed())return;storageBusy=false;storageReport=result;
+                    storageSummary.setText("Ruang perangkat tersedia: "+sizeLabel(free)+" / "+sizeLabel(total)+"\nFile privat + cache: "+sizeLabel(result.total())+(result.partial?" (sebagian)":""));
+                    StringBuilder details=new StringBuilder();
+                    for(int i=0;i<StorageAudit.LABELS.length;i++)details.append(StorageAudit.LABELS[i]).append(" · ").append(sizeLabel(result.bytes[i])).append("\n");
+                    details.append("\nCache npm yang dapat dibersihkan: ").append(sizeLabel(result.npmBytes));
+                    if(free<512L*1024*1024)details.append("\n\nRuang sangat terbatas. Hindari ekstrak ZIP, instal dependency dan update sampai ruang bertambah.");
+                    if(result.partial)details.append("\nPemindaian dibatasi waktu/jumlah file; angka minimum.");
+                    details.append("\nAPK terpasang dan file unduhan di luar aplikasi tidak termasuk.");
+                    storageBreakdown.setText(details.toString());
+                });
+            }catch(Exception e){runOnUiThread(()->{if(!isDestroyed()){storageBusy=false;storageSummary.setText("Pemindaian belum selesai. Coba lagi.");}});}
+        });
+    }
+    private void cleanStorage(){
+        if(loading||storageBusy||RunnerService.busy()||(panelMode!=null&&panelMode.locked())||storageReport==null||storageReport.npmBytes<=0)return;
+        new AlertDialog.Builder(this).setTitle("Bersihkan cache npm?")
+            .setMessage("Hanya cache unduhan dan log npm dalam cache aplikasi yang dihapus. Instalasi npm berikutnya mungkin perlu mengunduh ulang. Source, database, session, backup, runtime, dan node_modules tidak disentuh. Hentikan bot sebelum melanjutkan.")
+            .setNegativeButton("Batal",null).setPositiveButton("Bersihkan",(d,w)->{
+                if(loading||storageBusy||(panelMode!=null&&panelMode.locked())||!RunnerService.beginMaintenance()){toast("Tunggu proses selesai.");return;}
+                loading=true;storageBusy=true;storageCleanButton.setEnabled(false);storageScanButton.setEnabled(false);
+                storageSummary.setText("Membersihkan cache npm…");
+                new Thread(()->{
+                    String note;
+                    try{StorageAudit.CleanResult result=StorageAudit.cleanNpm(getCacheDir());note="Cache npm dibersihkan: "+sizeLabel(result.bytes)+(result.failed>0?" · sebagian file tidak dapat dibersihkan":"");}
+                    catch(Exception e){note="Pembersihan tidak selesai; periksa ulang penyimpanan.";}
+                    finally{RunnerService.endMaintenance();}
+                    final String result=note;runOnUiThread(()->{loading=false;storageBusy=false;if(!isDestroyed()){toast(result);scanStorage();}});
+                },"vyora-storage-clean").start();
+            }).show();
+    }
     private void scanProject(){
         if(projectStats==null)return;
         if(statTask!=null)statTask.cancel(true);final int generation=++statGeneration;
@@ -750,7 +804,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA RUNNER",20,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.035f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("0.17.2",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("0.17.3",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -821,6 +875,13 @@ public final class MainActivity extends Activity {
         add(projectTools,updateActions,-2);
         add(projectTools,text("Update lokal: hanya source yang diizinkan; sesi, data, konfigurasi dan node_modules tetap.",11,MUTED),-2);
         add(screens[1],projectTools,-2);space(screens[1],12);
+        storageCard=card();section(storageCard,"Storage Manager");
+        add(storageCard,text("Lihat ruang internal yang dipakai semua proyek dan cache Runner. Pemindaian tidak mengubah file.",12,MUTED),-2);
+        space(storageCard,6);storageSummary=text("Belum dipindai",15,FG);add(storageCard,storageSummary,-2);
+        storageBreakdown=text("",12,MUTED);add(storageCard,storageBreakdown,-2);
+        LinearLayout storageActions=row();storageScanButton=button(storageActions,"Pindai storage",this::scanStorage,true);storageCleanButton=button(storageActions,"Bersihkan npm",this::cleanStorage);storageCleanButton.setEnabled(false);add(storageCard,storageActions,-2);
+        add(storageCard,text("Pembersihan hanya untuk cache unduhan dan log npm. Memerlukan bot berhenti.",11,MUTED),-2);
+        add(screens[1],storageCard,-2);space(screens[1],12);
         LinearLayout danger=card();section(danger,"Recovery & penghapusan");
         add(danger,text("Rollback mengembalikan source dari Smart Update terakhir. Hapus proyek menghapus seluruh data secara permanen.",12,MUTED),-2);
         LinearLayout dangerActions=row();manageButtons.add(button(dangerActions,"Rollback",this::rollbackSmartUpdate));manageButtons.add(button(dangerActions,"Hapus proyek",this::deleteProject));add(danger,dangerActions,-2);add(screens[1],danger,-2);
@@ -888,9 +949,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.17.2 · Royal Midnight · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.17.3 · Royal Midnight · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.17.2",14,FG),-2);add(about,text("Pemilihan ZIP terpisah · pemulihan sesi panel · Smart Update offline",12,MUTED),-2);
+        add(about,text("Changelog 0.17.3",14,FG),-2);add(about,text("Storage Manager · pembersihan cache npm aman · perbaikan panel tetap dipertahankan",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         LinearLayout jumpA=row();button(jumpA,"Tampilan",()->jumpTo(settings));add(settingsJump,jumpA,-2);
         LinearLayout jumpB=row();button(jumpB,"Jam dunia",()->jumpTo(clockSettings));button(jumpB,"Runtime",()->jumpTo(health));button(jumpB,"Tentang",()->jumpTo(about));add(settingsJump,jumpB,-2);
