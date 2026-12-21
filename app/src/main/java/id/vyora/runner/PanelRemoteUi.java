@@ -20,12 +20,11 @@ final class PanelRemoteUi implements AutoCloseable {
     final Handler handler=new Handler(Looper.getMainLooper());
     private boolean closed,busy;private AlertDialog dialog;
     private PanelConsole console;
-    private boolean smartPicking;
     private File smartStage;
     private String pickRoot;private PanelRemote.Entry pickedEntry;
     PanelRemoteUi(MainActivity a,PanelClient c,PanelClient.Details d){this.a=a;client=c;details=d;remote=new PanelRemote(c);}
     boolean active(){return !closed&&!a.isDestroyed()&&client.active();}
-    boolean occupied(){return busy||smartPicking||pickRoot!=null||(dialog!=null&&dialog.isShowing());}
+    boolean occupied(){return busy||pickRoot!=null||(dialog!=null&&dialog.isShowing());}
     boolean permits(String p){return active()&&details.has(p);}
     String target(){return details.name+" · "+details.id;}
     private void show(AlertDialog d){if(!active())return;dialog=d;d.show();}
@@ -155,11 +154,6 @@ final class PanelRemoteUi implements AutoCloseable {
         a.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,e.name),DOWNLOAD);
     }catch(Exception ex){pickRoot=null;pickedEntry=null;a.toast("Pemilih file tidak tersedia.");browse(root);}}
     void activityResult(int request,int result,Intent data){
-        if(request==SMART){
-            if(!active()||!smartPicking)return;smartPicking=false;
-            if(result==Activity.RESULT_OK&&data!=null&&data.getData()!=null)prepareSmart(data.getData());
-            return;
-        }
         if(!active()||pickRoot==null)return;
         String root=pickRoot;PanelRemote.Entry entry=pickedEntry;pickRoot=null;pickedEntry=null;
         if(result!=Activity.RESULT_OK||data==null||data.getData()==null){browse(root);return;}
@@ -190,12 +184,9 @@ final class PanelRemoteUi implements AutoCloseable {
             },v->{a.toast("Download tersimpan");browse(root);},()->browse(root));
         }else browse(root);
     }
-    void openSmartUpdate(){
-        if(!active()||occupied()||!PanelSmartUpdate.permitted(details))return;
-        confirm("Smart Update panel","Server harus offline. Runner akan membaca ZIP, mencadangkan source yang akan dibandingkan, dan menampilkan preview SHA-256. Jangan jalankan bot atau edit file dari panel lain selama proses ini.",()->{
-            smartPicking=true;try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),SMART);}
-            catch(Exception e){smartPicking=false;a.toast("Pemilih ZIP tidak tersedia.");}
-        },null);
+    void openSmartUpdate(Uri uri,String name){
+        if(uri==null||!active()||occupied()||!PanelSmartUpdate.permitted(details))return;
+        confirm("Smart Update panel","ZIP: "+name+"\nPanel: "+client.endpoint.origin+"\nServer harus offline. Runner akan menampilkan preview SHA-256 sebelum perubahan. Jangan jalankan bot atau edit file dari panel lain selama proses ini.",()->prepareSmart(uri),null);
     }
     private void clearSmart(){if(smartStage!=null){smartStage.delete();smartStage=null;}}
     private void prepareSmart(Uri uri){
@@ -227,5 +218,5 @@ final class PanelRemoteUi implements AutoCloseable {
         });
     }
     void background(){if(console!=null){console.close();console=null;if(dialog!=null)dialog.dismiss();}}
-    @Override public void close(){closed=true;handler.removeCallbacksAndMessages(null);if(console!=null)console.close();console=null;if(dialog!=null)dialog.dismiss();worker.shutdownNow();if(!busy)clearSmart();smartPicking=false;pickRoot=null;pickedEntry=null;}
+    @Override public void close(){closed=true;handler.removeCallbacksAndMessages(null);if(console!=null)console.close();console=null;if(dialog!=null)dialog.dismiss();worker.shutdownNow();if(!busy)clearSmart();pickRoot=null;pickedEntry=null;}
 }

@@ -19,6 +19,9 @@ public final class PanelPowerPolicyTest {
         check(PanelPowerPolicy.accepted(204)&&PanelPowerPolicy.accepted(202)&&!PanelPowerPolicy.accepted(403)&&!PanelPowerPolicy.accepted(409),"HTTP accepted");
         for(String state:states){check(PanelPowerPolicy.offlineForUpdate(state,false)==state.equals("offline"),"offline only");check(!PanelPowerPolicy.offlineForUpdate(state,true),"suspended update");}
         check(PanelPowerPolicy.needsRecoveryCheck("start")&&PanelPowerPolicy.needsRecoveryCheck("restart")&&!PanelPowerPolicy.needsRecoveryCheck("stop")&&!PanelPowerPolicy.needsRecoveryCheck("kill"),"recovery policy");
+        for(int resource:new int[]{0,401,403,404,500})for(int detail:new int[]{0,200,401,403,500}){
+            check(PanelPowerPolicy.disconnectForAuth(resource,detail)==((resource==401||resource==403)&&(detail==401||detail==403)),"disconnect only on confirmed auth rejection");
+        }
         System.out.println("PanelPowerPolicyTest passed ("+count+" state/permission checks plus offline/recovery rules)");
     }
 }

@@ -204,7 +204,7 @@ jobs:
             echo "::error::APK must not be debuggable"
             exit 1
           fi
-          grep -q "versionName='0.17.1'" "$RUNNER_TEMP/vyora-badging.txt"
+          grep -q "versionName='0.17.2'" "$RUNNER_TEMP/vyora-badging.txt"
       - name: Verify media runtime inside APK
         run: |
           python3 - <<'PY'

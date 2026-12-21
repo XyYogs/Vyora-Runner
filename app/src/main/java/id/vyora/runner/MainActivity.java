@@ -74,7 +74,9 @@ public final class MainActivity extends Activity {
     private String pendingLog, pendingDiagnostic;
     private Button uploadButton, extractButton, recoverButton;
     private ProgressBar importProgress;
-    private Uri pendingZip;
+    private Uri pendingZip, panelZip;
+    private String panelZipName;
+    private boolean panelZipPicking;
     private String pendingName;
     private ProjectFiles.Stage pendingStage;
     private EditText entry, stdin;
@@ -350,7 +352,8 @@ public final class MainActivity extends Activity {
         private EditText domain,key,id;
         private CheckBox showKey;
         private TextView connection,serverName,serverState,cpu,ram,disk,panelUptime,message,powerFeedback,smartStatus;
-        private Button connect,disconnect,refresh,start,stop,restart,kill,consoleButton,filesButton,connectionDetail,smartUpdateButton;
+        private Button connect,disconnect,refresh,start,stop,restart,kill,consoleButton,filesButton,connectionDetail,smartUpdateButton,panelPickButton,panelClearButton;
+        private TextView panelZipLabel;
         private String lastPanelError;
         private PanelRemoteUi remoteUi;
         private final PanelProfiles profiles=new PanelProfiles(MainActivity.this);
@@ -402,7 +405,9 @@ public final class MainActivity extends Activity {
             add(screen,remoteTools,-2);space(screen,12);
             LinearLayout updates=card();section(updates,"Smart Update · Server");
             add(updates,text("Update SC berbasis SHA-256. Stop server dahulu. Source lama dicadangkan; data privat dan dependency tidak ditimpa.",13,MUTED),-2);
-            space(updates,8);LinearLayout smart=row();smartUpdateButton=button(smart,"Pilih ZIP update",this::smartUpdate,true);add(updates,smart,-2);
+            space(updates,8);panelZipLabel=text("",13,FG);add(updates,panelZipLabel,-2);
+            LinearLayout pick=row();panelPickButton=button(pick,"Pilih ZIP update",MainActivity.this::pickPanelZip);panelClearButton=button(pick,"Hapus pilihan",MainActivity.this::clearPanelZip);add(updates,pick,-2);
+            LinearLayout smart=row();smartUpdateButton=button(smart,"Analisis Smart Update",this::smartUpdate,true);add(updates,smart,-2);
             smartStatus=text("",12,MUTED);add(updates,smartStatus,-2);
             add(screen,updates,-2);render();
         }
@@ -427,7 +432,7 @@ public final class MainActivity extends Activity {
         }
         private void render(){
             boolean linked=client!=null&&details!=null;
-            boolean remoteBusy=remoteUi!=null&&remoteUi.occupied();
+            boolean remoteBusy=panelZipPicking||(remoteUi!=null&&remoteUi.occupied());
             domain.setEnabled(client==null&&!pending);key.setEnabled(client==null&&!pending);showKey.setEnabled(client==null&&!pending);id.setEnabled(client==null&&!pending);
             connect.setEnabled(client==null&&!pending&&!RunnerService.busy()&&!loading);
             disconnect.setEnabled(client!=null&&!powerPending&&!remoteBusy);refresh.setEnabled(linked&&!pending&&!remoteBusy);
@@ -435,9 +440,12 @@ public final class MainActivity extends Activity {
             filesButton.setEnabled(linked&&!pending&&!remoteBusy&&details.has("file.read"));
             boolean updateAllowed=linked&&!pending&&!remoteBusy&&!powerConfirming&&PanelSmartUpdate.permitted(details)&&stats!=null&&!stats.suspended;
             boolean offline=stats!=null&&PanelPowerPolicy.offlineForUpdate(stats.state,stats.suspended);
-            smartUpdateButton.setEnabled(updateAllowed&&(offline||can("stop")||"stopping".equals(stats.state)||"unknown".equals(stats.state)));
-            smartUpdateButton.setText(offline?"Pilih ZIP update":can("stop")?"Stop untuk Smart Update":"Cek status server");
-            smartStatus.setText(!linked?"Hubungkan server dahulu.":!PanelSmartUpdate.permitted(details)?"Izin file/archive belum lengkap. Periksa akun Client API.":stats==null?"Perbarui status dahulu.":stats.suspended?"Server ditangguhkan.":offline?"Server offline · siap memilih ZIP.":can("stop")?"Server masih "+stats.state+". Stop dahulu; setelah offline pilih ZIP.":"Tunggu offline atau periksa izin Stop. Smart Update tidak berjalan saat server aktif.");
+            panelPickButton.setEnabled(!remoteBusy&&!pending&&!powerConfirming);
+            panelClearButton.setEnabled(panelZip!=null&&!remoteBusy&&!pending&&!powerConfirming);
+            panelZipLabel.setText(panelZip==null?"Belum ada ZIP dipilih":"ZIP dipilih · "+panelZipName);
+            smartUpdateButton.setEnabled(updateAllowed&&(offline?panelZip!=null:can("stop")||"stopping".equals(stats.state)||"unknown".equals(stats.state)));
+            smartUpdateButton.setText(offline?"Analisis Smart Update":can("stop")?"Stop untuk Smart Update":"Cek status server");
+            smartStatus.setText(!linked?"Hubungkan server dahulu.":!PanelSmartUpdate.permitted(details)?"Izin file/archive belum lengkap. Periksa akun Client API.":stats==null?"Perbarui status dahulu.":stats.suspended?"Server ditangguhkan.":offline?(panelZip==null?"Server offline · pilih ZIP.":"Server offline · siap analisis ZIP.") :can("stop")?"Server masih "+stats.state+". Stop dahulu; ZIP dapat dipilih sebelumnya.":"Tunggu offline atau periksa izin Stop. Smart Update tidak berjalan saat server aktif.");
             saveProfile.setEnabled(!pending&&!remoteBusy);selectProfile.setEnabled(!pending&&!remoteBusy);
             start.setEnabled(can("start"));stop.setEnabled(can("stop"));restart.setEnabled(can("restart"));kill.setEnabled(can("kill"));
             String state=stats==null?"unknown":stats.state;
@@ -494,7 +502,7 @@ public final class MainActivity extends Activity {
         }
         private String bytes(long b){return b<0?"—":b>=1073741824L?String.format(Locale.US,"%.2f GB",b/1073741824.0):String.format(Locale.US,"%.1f MB",b/1048576.0);}
         private boolean can(String signal){
-            if(client==null||details==null||stats==null||pending||stats.suspended||(remoteUi!=null&&remoteUi.occupied())||!details.allows(signal))return false;
+            if(panelZipPicking||client==null||details==null||stats==null||pending||stats.suspended||(remoteUi!=null&&remoteUi.occupied())||!details.allows(signal))return false;
             return PanelPowerPolicy.stateAllows(signal,stats.state);
         }
         private void connect(){
@@ -520,28 +528,40 @@ public final class MainActivity extends Activity {
         void tick(boolean visible){
             if(destroyed)return;
             render();
-            if(visible&&client!=null&&details!=null&&!pending&&!powerConfirming&&(remoteUi==null||!remoteUi.occupied())&&SystemClock.elapsedRealtime()>=nextPoll)query(true);
+            if(visible&&!panelZipPicking&&client!=null&&details!=null&&!pending&&!powerConfirming&&(remoteUi==null||!remoteUi.occupied())&&SystemClock.elapsedRealtime()>=nextPoll)query(true);
         }
         private void query(boolean automatic){
-            if(client==null||details==null||pending||destroyed||(remoteUi!=null&&remoteUi.occupied()))return;
+            if(panelZipPicking||client==null||details==null||pending||destroyed||(remoteUi!=null&&remoteUi.occupied()))return;
             PanelClient c=client;int ticket=generation;pending=true;render();
             if(!automatic)message.setText("Memperbarui resource server…");
             worker.submit(()->{
+                PanelClient.Details verified=null;
                 try{
-                    PanelClient.Details current=automatic?null:c.details();PanelClient.Stats st=c.stats();
+                    verified=automatic?null:c.details();final PanelClient.Details current=verified;PanelClient.Stats st=c.stats();
                     runOnUiThread(()->{if(!valid(ticket,c))return;if(current!=null){closeRemote();details=current;remoteUi=new PanelRemoteUi(MainActivity.this,c,current);}stats=st;pending=false;nextPoll=SystemClock.elapsedRealtime()+15000;
                         clearPanelError();connection.setText("Terhubung · "+c.endpoint.origin);connection.setTextColor(SUCCESS);message.setText("Resource diperbarui dari panel.");render();});
-                }catch(Exception e){String err=friendlySummary(e);int code=e instanceof PanelClient.HttpError?((PanelClient.HttpError)e).status:0;
+                }catch(Exception e){
+                    int code=statusCode(e),detailCode=0;
+                    if(PanelPowerPolicy.authRejected(code)&&verified==null){
+                        try{verified=c.details();}catch(Exception auth){detailCode=statusCode(auth);}
+                    }
+                    final PanelClient.Details current=verified;final boolean denied=PanelPowerPolicy.disconnectForAuth(code,detailCode);
                     runOnUiThread(()->{if(!valid(ticket,c))return;panelError(e);stats=null;pending=false;nextPoll=SystemClock.elapsedRealtime()+60000;
-                        connection.setText("Koneksi perlu diperiksa");connection.setTextColor(RED);message.setText(err);if(code==401||code==403){closeRemote();c.close();client=null;details=null;connection.setText("Akses panel ditolak");}render();});
+                        if(denied){closeRemote();c.close();client=null;details=null;connection.setText("Akses panel ditolak");connection.setTextColor(RED);message.setText("Hubungkan ulang dengan Client API Key. ZIP tetap dipilih.");}
+                        else {if(current!=null){closeRemote();details=current;remoteUi=new PanelRemoteUi(MainActivity.this,c,current);}
+                            connection.setText("Sesi panel dipertahankan · status belum tersedia");connection.setTextColor(MINT);
+                            message.setText(PanelClient.friendly(e)+" · Perbarui status. Power dan Smart Update menunggu status aktual.");}
+                        render();});
                 }
             });
         }
+        private int statusCode(Exception e){return e instanceof PanelClient.HttpError?((PanelClient.HttpError)e).status:0;}
         private void smartUpdate(){
             if(client==null||details==null||stats==null||pending||powerConfirming||(remoteUi!=null&&remoteUi.occupied()))return;
             if(!PanelSmartUpdate.permitted(details)){toast("Izin file/archive belum lengkap.");return;}
             if(PanelPowerPolicy.offlineForUpdate(stats.state,stats.suspended)){
-                if(remoteUi!=null)remoteUi.openSmartUpdate();
+                if(panelZip==null){toast("Pilih ZIP update dahulu.");return;}
+                if(remoteUi!=null)remoteUi.openSmartUpdate(panelZip,panelZipName);
             }else if(can("stop")){
                 confirm("stop");
             }else{
@@ -730,7 +750,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA RUNNER",20,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.035f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("0.17.1",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("0.17.2",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -868,13 +888,18 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.17.1 · Royal Midnight · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.17.2 · Royal Midnight · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.17.1",14,FG),-2);add(about,text("Power control starting/stopping · Smart Update offline · Royal Midnight UI",12,MUTED),-2);
+        add(about,text("Changelog 0.17.2",14,FG),-2);add(about,text("Pemilihan ZIP terpisah · pemulihan sesi panel · Smart Update offline",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         LinearLayout jumpA=row();button(jumpA,"Tampilan",()->jumpTo(settings));add(settingsJump,jumpA,-2);
         LinearLayout jumpB=row();button(jumpB,"Jam dunia",()->jumpTo(clockSettings));button(jumpB,"Runtime",()->jumpTo(health));button(jumpB,"Tentang",()->jumpTo(about));add(settingsJump,jumpB,-2);
+        String savedPanelZip=state!=null?state.getString("panelZipUri"):prefs.getString("panelZipUri",null);
+        if(savedPanelZip!=null){panelZip=Uri.parse(savedPanelZip);panelZipName=state!=null?state.getString("panelZipName","bot.zip"):prefs.getString("panelZipName","bot.zip");}
         panelMode=new PanelMode(screens[4]);
+        if(state!=null){panelMode.domain.setText(state.getString("panelDomain",""));panelMode.id.setText(state.getString("panelId",""));
+            if(state.getBoolean("panelLinked",false))panelMode.message.setText("Sesi perlu dihubungkan ulang. Pilihan ZIP tidak dihapus.");}
+
         bottomNav=column();bottomNav.setBackgroundColor(BG);View line=new View(this);line.setBackgroundColor(BORDER);add(bottomNav,line,1);
         LinearLayout nav=row();nav.setPadding(dp(5),dp(6),dp(5),dp(7));tabs=new Button[5];tabs[0]=navButton(nav,"Beranda",0);tabs[1]=navButton(nav,"Proyek",1);tabs[2]=navButton(nav,"Terminal",2);tabs[4]=navButton(nav,"Hosting",4);tabs[3]=navButton(nav,"Setelan",3);add(bottomNav,nav,-2);add(root,bottomNav,-2);setContentView(root);
         root.requestFocus();root.requestApplyInsets();
@@ -889,7 +914,7 @@ public final class MainActivity extends Activity {
         showTab(state!=null?state.getInt("tab",0):RunnerService.busy()?2:0);
         if(state==null)requestNotificationPermission();
     }
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",currentTab);out.putBoolean("fullscreen",fullscreen);out.putString("backupName",backupName);out.putString("updateTarget",updateTarget);out.putBoolean("autoRestart",autoRestart.isChecked());if(pendingZip!=null){out.putString("zipUri",pendingZip.toString());out.putString("zipName",pendingName);}}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",currentTab);out.putBoolean("fullscreen",fullscreen);out.putString("backupName",backupName);out.putString("updateTarget",updateTarget);out.putBoolean("autoRestart",autoRestart.isChecked());if(panelMode!=null){out.putString("panelDomain",panelMode.domain.getText().toString());out.putString("panelId",panelMode.id.getText().toString());out.putBoolean("panelLinked",panelMode.client!=null);}if(panelZip!=null){out.putString("panelZipUri",panelZip.toString());out.putString("panelZipName",panelZipName);}if(pendingZip!=null){out.putString("zipUri",pendingZip.toString());out.putString("zipName",pendingName);}}
     @Override protected void onDestroy(){liveVyoraVisible(false);if(panelMode!=null)panelMode.destroy();if(statTask!=null)statTask.cancel(true);statWorker.shutdownNow();if(pendingStage!=null){ProjectFiles.Stage stage=pendingStage;pendingStage=null;new Thread(stage::discard,"vyora-cleanup").start();}super.onDestroy();}
     @Override protected void onStart(){super.onStart();liveVyoraVisible(currentTab==0);handler.post(refresh);}
     @Override protected void onStop(){liveVyoraVisible(false);handler.removeCallbacks(refresh);if(panelMode!=null){panelMode.hideKey();if(panelMode.remoteUi!=null)panelMode.remoteUi.background();}revealLog=false;if(logs!=null)renderTerminal(RunnerService.console());super.onStop();}
@@ -1016,15 +1041,41 @@ public final class MainActivity extends Activity {
             }).show();
     }
     String displayName(Uri uri){try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())return c.getString(0);}catch(Exception ignored){}return "bot.zip";}
+    private void pickPanelZip(){
+        if(panelZipPicking||panelMode==null||panelMode.pending||(panelMode.remoteUi!=null&&panelMode.remoteUi.occupied()))return;
+        panelZipPicking=true;panelMode.render();
+        try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),PanelRemoteUi.SMART);}
+        catch(Exception e){panelZipPicking=false;panelMode.render();toast("Pemilih ZIP tidak tersedia.");}
+    }
+    private void clearPanelZip(){
+        Uri old=panelZip;panelZip=null;panelZipName=null;
+        getPreferences(MODE_PRIVATE).edit().remove("panelZipUri").remove("panelZipName").apply();
+        if(old!=null&&!old.equals(pendingZip))try{getContentResolver().releasePersistableUriPermission(old,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
+        if(panelMode!=null)panelMode.render();
+    }
+    private void panelZipResult(int result,Intent data){
+        panelZipPicking=false;
+        if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+            Uri uri=data.getData();String name=displayName(uri);
+            if(!uri.equals(panelZip))clearPanelZip();
+            panelZip=uri;panelZipName=name;
+            try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                getPreferences(MODE_PRIVATE).edit().putString("panelZipUri",uri.toString()).putString("panelZipName",name).apply();
+                toast("ZIP disimpan. Hubungkan server jika perlu, lalu Analisis Smart Update.");
+            }catch(Exception e){toast("ZIP dipilih untuk sesi ini. Penyedia file tidak memberi izin akses permanen.");}
+        }
+        if(panelMode!=null)panelMode.render();
+    }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==PanelRemoteUi.UPLOAD||request==PanelRemoteUi.DOWNLOAD||request==PanelRemoteUi.SMART){if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.activityResult(request,result,data);return;}
+        if(request==PanelRemoteUi.SMART){panelZipResult(result,data);return;}
+        if(request==PanelRemoteUi.UPLOAD||request==PanelRemoteUi.DOWNLOAD){if(panelMode!=null&&panelMode.remoteUi!=null)panelMode.remoteUi.activityResult(request,result,data);return;}
         if(result!=RESULT_OK||data==null||data.getData()==null){if(request==EXPORT_DOCTOR)pendingDiagnostic=null;if(request==EXPORT_LOG)pendingLog=null;return;}
         Uri uri=data.getData();
         if(request==SMART_UPDATE){prepareSmartUpdate(uri);return;}
         if(request==IMPORT){
             if(loading||RunnerService.busy()){toast("Hentikan proses dulu");return;}
-            if(pendingZip!=null&&!pendingZip.equals(uri)){
+            if(pendingZip!=null&&!pendingZip.equals(uri)&&!pendingZip.equals(panelZip)){
                 try{getContentResolver().releasePersistableUriPermission(pendingZip,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
             }
             try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
@@ -1172,7 +1223,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(()->{
                     if(isDestroyed())return;
                     loadProjects(f.getName());zipLabel.setText(f.getName());showTab(0);
-                    if(pendingZip!=null)try{getContentResolver().releasePersistableUriPermission(pendingZip,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
+                    if(pendingZip!=null&&!pendingZip.equals(panelZip))try{getContentResolver().releasePersistableUriPermission(pendingZip,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
                     pendingZip=null;pendingName=null;
                     endImport("Ekstrak berhasil. Proyek siap untuk NPM Install.");toast("Ekstrak berhasil: "+f.getName());
                 });
