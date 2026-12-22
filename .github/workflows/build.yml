@@ -251,10 +251,30 @@ jobs:
           else
             echo "Preview build: no npm runtime to verify"
           fi
+      # The test branch must not distribute ephemeral debug-signed APKs.
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           name: VYORA-Runner-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Sign and pin owner APK (test branch)
+        if: github.ref == 'refs/heads/fix/panel-power-0171' && (vars.VYORA_OWNER_CERT_SHA256 != '' || (github.event_name == 'workflow_dispatch' && inputs.release_signed))
+        env:
+          VYORA_OWNER_SIGNING: ${{ secrets.VYORA_OWNER_SIGNING }}
+          VYORA_OWNER_CERT_SHA256: ${{ vars.VYORA_OWNER_CERT_SHA256 }}
+        run: |
+          python3 scripts/sign-owner-apk.py app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/VYORA-Runner-owner.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/VYORA-Runner-owner.apk" > "$RUNNER_TEMP/vyora-owner-badging.txt"
+          grep -q "^package: name='id.vyora.runner'" "$RUNNER_TEMP/vyora-owner-badging.txt"
+          test "$(grep "^package:" "$RUNNER_TEMP/vyora-owner-badging.txt")" = "$(grep "^package:" "$RUNNER_TEMP/vyora-badging.txt")"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/vyora-owner-badging.txt"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/fix/panel-power-0171' && (vars.VYORA_OWNER_CERT_SHA256 != '' || (github.event_name == 'workflow_dispatch' && inputs.release_signed))
+        with:
+          name: VYORA-Runner-owner-signed
+          path: ${{ runner.temp }}/VYORA-Runner-owner.apk
           if-no-files-found: error
 
       - name: Build owner-signed release (opt-in)
