@@ -12,8 +12,10 @@ import tempfile
 
 def main():
     expected = os.environ.get("VYORA_OWNER_CERT_SHA256", "").replace(":", "").lower().strip()
-    if not re.fullmatch(r"[0-9a-f]{64}", expected):
-        raise ValueError("Missing or invalid owner certificate fingerprint")
+    # Public certificate fingerprint, never the private keystore or password.
+    pinned = "caacb16eb690fd73451fc79a69ea4737ba49caebad325985bfc1dbbb02d8028e"
+    if expected != pinned:
+        raise ValueError("Owner certificate fingerprint not configured or differs from pinned certificate")
     config = json.loads(os.environ.get("VYORA_OWNER_SIGNING", ""))
     password = config["password"]
     if not isinstance(password, str) or not password or "\n" in password or "\r" in password:
