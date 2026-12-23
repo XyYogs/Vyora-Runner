@@ -19,7 +19,7 @@ final class PanelSmartUpdate {
         PanelClient.Details d=client.details();
         if(!permitted(d))throw new PanelClient.SafeError("Izin file/archive tidak lengkap.");
         PanelClient.Stats s=client.stats();
-        if(s.suspended||!"offline".equals(s.state))throw new PanelClient.SafeError("Stop server dan tunggu status offline sebelum update.");
+        if(!PanelPowerPolicy.offlineForUpdate(s.state,s.suspended))throw new PanelClient.SafeError("Stop server dan tunggu status offline sebelum update.");
     }
     private final class Inventory{
         final Map<String,Map<String,PanelRemote.Entry>> folders=new HashMap<>();

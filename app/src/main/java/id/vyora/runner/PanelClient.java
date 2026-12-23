@@ -30,7 +30,7 @@ final class PanelClient {
             permissions=Collections.unmodifiableSet(p);
         }
         boolean has(String permission){return !suspended&&!installing&&(owner||permissions.contains("*")||permissions.contains(permission));}
-        boolean allows(String signal){return has("control."+signal);}
+        boolean allows(String signal){return has(PanelPowerPolicy.permission(signal));}
     }
     static final class Stats {
         final String state;final boolean suspended;final double cpu;final long memory,disk,uptime;
@@ -85,7 +85,7 @@ final class PanelClient {
             }else c.setRequestMethod("GET");
             int code=c.getResponseCode();
             if(payload!=null){
-                if(code==204)return null;
+                if(PanelPowerPolicy.accepted(code))return null;
                 throw new HttpError(code);
             }
             if(code!=200)throw new HttpError(code);

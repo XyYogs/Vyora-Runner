@@ -55,13 +55,14 @@ public final class RunnerService extends Service {
         activeProject=project==null?"":project;
         activeOperation=operation==null?"":operation;
         final boolean auto=i.getBooleanExtra("autoRestart",false);
+        final int sampleMs=LitePolicy.telemetryMs(i.getBooleanExtra("lowResourceMode",false));
         if(i.getBooleanExtra("keepAwake",false)&&("start".equals(operation)||"npmstart".equals(operation))){
             try{
                 wakeLock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"VYORA:local-runner");
                 wakeLock.setReferenceCounted(false);wakeLock.acquire();wakeHeld=wakeLock.isHeld();
             }catch(RuntimeException e){append("[Runner] Opsi jaga CPU aktif tidak tersedia.\n");}
         }
-        new Thread(()->execute(project,operation,entry,auto),"vyora-worker").start();
+        new Thread(()->execute(project,operation,entry,auto,sampleMs),"vyora-worker").start();
         return START_NOT_STICKY;
     }
     private Notification notification(String text){
@@ -130,10 +131,10 @@ public final class RunnerService extends Service {
         if(!js.isFile())throw new IOException("Entrypoint tidak ditemukan: "+value+". Masukkan nama file, tanpa argumen shell.");
         return js;
     }
-    private void execute(String name,String op,String entry,boolean auto){
+    private void execute(String name,String op,String entry,boolean auto,int sampleMs){
         try{
             while(!stopping){
-                int exit=executeOnce(name,op,entry);
+                int exit=executeOnce(name,op,entry,sampleMs);
                 lastExit=exit;
                 if(!RetryPolicy.shouldRetry(auto,stopping,op,exit,retryCount))break;
                 retryCount++;
@@ -170,17 +171,17 @@ public final class RunnerService extends Service {
         }
         return target;
     }
-    private void collectMetrics(java.lang.Process process,File dir){
+    private void collectMetrics(java.lang.Process process,File dir,int sampleMs){
         Thread sampler=new Thread(()->{
             while(child==process&&process.isAlive()){
                 MonitorSnapshot snapshot=MonitorSnapshot.read(dir,System.currentTimeMillis());
                 synchronized(LOCK){if(child==process)metrics=snapshot;}
-                try{Thread.sleep(1500);}catch(InterruptedException e){return;}
+                try{Thread.sleep(sampleMs);}catch(InterruptedException e){return;}
             }
         },"vyora-telemetry");
         sampler.setDaemon(true);sampler.start();
     }
-    private int executeOnce(String name,String op,String entry)throws Exception{
+    private int executeOnce(String name,String op,String entry,int sampleMs)throws Exception{
         java.lang.Process local=null;File monitorDir=null;
         try{
             if(!runtimeReady(this))throw new IOException("Runtime Node Android belum dipaketkan. Build dengan runtime pack terlebih dahulu.");
@@ -210,13 +211,14 @@ public final class RunnerService extends Service {
                     File script=monitorScript();
                     monitorDir=java.nio.file.Files.createTempDirectory(getCacheDir().toPath(),"vyora-monitor-").toFile();
                     env.put("VYORA_MONITOR_DIR",monitorDir.getAbsolutePath());
+                    env.put("VYORA_MONITOR_INTERVAL_MS",Integer.toString(sampleMs));
                     String old=env.get("NODE_OPTIONS");
                     env.put("NODE_OPTIONS",(old==null?"":old+" ")+"--require=\""+script.getAbsolutePath()+"\"");
                 }catch(IOException e){append("[Runner] Telemetri tidak tersedia: "+e.getMessage()+"\n");}
             }
             status="Running: "+op;append("\n$ "+op+" ("+name+")\n");
             synchronized(LOCK){if(stopping)throw new IOException("Dibatalkan");local=pb.start();child=local;startedAt=SystemClock.elapsedRealtime();metrics=MonitorSnapshot.EMPTY;}
-            if(monitorDir!=null)collectMetrics(local,monitorDir);
+            if(monitorDir!=null)collectMetrics(local,monitorDir,sampleMs);
             getSystemService(NotificationManager.class).notify(41,notification(status));
             try(Reader r=new InputStreamReader(local.getInputStream(),StandardCharsets.UTF_8)){char[] b=new char[2048];int n;while((n=r.read(b))!=-1)append(new String(b,0,n));}
             int exit=local.waitFor();append("\n[Exit "+exit+"]\n");
@@ -232,4 +234,5 @@ public final class RunnerService extends Service {
     private synchronized void releaseWake(){if(wakeLock!=null){if(wakeLock.isHeld())wakeLock.release();wakeLock=null;}wakeHeld=false;}
     @Override public void onDestroy(){if(running)stopProcess();releaseWake();super.onDestroy();}
 }
+
 

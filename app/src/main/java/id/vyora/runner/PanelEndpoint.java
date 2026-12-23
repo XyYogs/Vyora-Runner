@@ -33,7 +33,7 @@ final class PanelEndpoint {
         return token;
     }
     static String signal(String signal){
-        if(!"start".equals(signal)&&!"stop".equals(signal)&&!"restart".equals(signal))
+        if(!"start".equals(signal)&&!"stop".equals(signal)&&!"restart".equals(signal)&&!"kill".equals(signal))
             throw new IllegalArgumentException("Aksi panel tidak dikenal.");
         return signal;
     }
