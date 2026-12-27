@@ -814,7 +814,7 @@ public final class MainActivity extends Activity {
         TextView title=text("VYORA RUNNER",20,FG);title.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));title.setLetterSpacing(.035f);add(heading,title,-2);
         runtime=text("Memeriksa runtime…",11,MUTED);runtime.setMaxLines(2);add(heading,runtime,-2);
         head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        TextView version=tag("0.17.4",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
+        TextView version=tag("0.17.5",MINT,0xff342048);head.addView(version,new LinearLayout.LayoutParams(-2,-2));add(root,head,-2);
         page=new ScrollView(this);page.setFillViewport(true);page.setClipToPadding(false);page.setVerticalScrollBarEnabled(false);page.setPadding(dp(16),0,dp(16),dp(16));
         root.addView(page,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout outer=column();page.addView(outer,new ScrollView.LayoutParams(-1,-2));
@@ -962,9 +962,9 @@ public final class MainActivity extends Activity {
         identity.addView(bio,new LinearLayout.LayoutParams(0,-2,1));add(about,identity,-2);space(about,10);
         add(about,text("Ramah, teliti, tenang dan hangat. Vyora membantu dengan fitur yang cepat, simpel, dan lengkap.",13,FG),-2);space(about,10);
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
-        add(about,text("Versi 0.17.4 · Royal Midnight · ARM64",12,MUTED),-2);
+        add(about,text("Versi 0.17.5 · Royal Midnight · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.17.4",14,FG),-2);add(about,text("Lite Mode opsional · refresh lokal dan telemetri lebih hemat · Storage Manager tetap tersedia",12,MUTED),-2);
+        add(about,text("Changelog 0.17.5",14,FG),-2);add(about,text("H.264 OpenH264 untuk video WhatsApp · Lite Mode dan Storage Manager tetap tersedia",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         LinearLayout jumpA=row();button(jumpA,"Tampilan",()->jumpTo(settings));add(settingsJump,jumpA,-2);
         LinearLayout jumpB=row();button(jumpB,"Jam dunia",()->jumpTo(clockSettings));button(jumpB,"Runtime",()->jumpTo(health));button(jumpB,"Tentang",()->jumpTo(about));add(settingsJump,jumpB,-2);
