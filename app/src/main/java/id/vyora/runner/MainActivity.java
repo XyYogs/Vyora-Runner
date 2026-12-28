@@ -892,6 +892,10 @@ public final class MainActivity extends Activity {
         LinearLayout storageActions=row();storageScanButton=button(storageActions,"Pindai storage",this::scanStorage,true);storageCleanButton=button(storageActions,"Bersihkan npm",this::cleanStorage);storageCleanButton.setEnabled(false);add(storageCard,storageActions,-2);
         add(storageCard,text("Pembersihan hanya untuk cache unduhan dan log npm. Memerlukan bot berhenti.",11,MUTED),-2);
         add(screens[1],storageCard,-2);space(screens[1],12);
+        LinearLayout providerCard=card();section(providerCard,"Provider AI · VYORA");
+        add(providerCard,text("Atur Groq untuk proyek lokal V13. Token disimpan di proyek privat, bukan di chat.",12,MUTED),-2);
+        LinearLayout providerActions=row();manageButtons.add(button(providerActions,"Pengaturan AI",this::openLocalAiSettings,true));add(providerCard,providerActions,-2);
+        add(screens[1],providerCard,-2);space(screens[1],12);
         LinearLayout danger=card();section(danger,"Recovery & penghapusan");
         add(danger,text("Rollback mengembalikan source dari Smart Update terakhir. Hapus proyek menghapus seluruh data secara permanen.",12,MUTED),-2);
         LinearLayout dangerActions=row();manageButtons.add(button(dangerActions,"Rollback",this::rollbackSmartUpdate));manageButtons.add(button(dangerActions,"Hapus proyek",this::deleteProject));add(danger,dangerActions,-2);add(screens[1],danger,-2);
@@ -964,7 +968,7 @@ public final class MainActivity extends Activity {
         add(about,text("Pemilik: Yoga Sopan",14,FG),-2);
         add(about,text("Versi 0.17.5 · Royal Midnight · ARM64",12,MUTED),-2);
         add(about,text("Repository: XyYogs/Vyora-Runner",12,MUTED),-2);space(about,10);
-        add(about,text("Changelog 0.17.5",14,FG),-2);add(about,text("H.264 OpenH264 untuk video WhatsApp · Lite Mode dan Storage Manager tetap tersedia",12,MUTED),-2);
+        add(about,text("Changelog 0.17.6",14,FG),-2);add(about,text("Pengaturan AI lokal · OpenH264 · Lite Mode dan Storage Manager tetap tersedia",12,MUTED),-2);
         LinearLayout aboutActions=row();button(aboutActions,"Buka repository",()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/XyYogs/Vyora-Runner")));}catch(Exception e){toast("Browser tidak tersedia");}});add(about,aboutActions,-2);add(screens[3],about,-2);
         LinearLayout jumpA=row();button(jumpA,"Tampilan",()->jumpTo(settings));add(settingsJump,jumpA,-2);
         LinearLayout jumpB=row();button(jumpB,"Jam dunia",()->jumpTo(clockSettings));button(jumpB,"Runtime",()->jumpTo(health));button(jumpB,"Tentang",()->jumpTo(about));add(settingsJump,jumpB,-2);
@@ -1351,6 +1355,96 @@ public final class MainActivity extends Activity {
         EditText field=new EditText(this);field.setTypeface(Typeface.MONOSPACE);field.setTextSize(12);field.setGravity(Gravity.TOP);field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);field.setText(new String(Files.readAllBytes(file.toPath()),StandardCharsets.UTF_8));ScrollView scroll=new ScrollView(this);scroll.addView(field);
         new AlertDialog.Builder(this).setTitle(file.getName()).setView(scroll).setNegativeButton("Batal",null).setPositiveButton("Simpan",(d,w)->{try{if(loading||RunnerService.busy())throw new IOException("Proses sedang aktif");Files.write(file.toPath(),field.getText().toString().getBytes(StandardCharsets.UTF_8));toast("Tersimpan");}catch(Exception e){toast(e.getMessage());}}).show();
     }catch(Exception e){toast(e.getMessage());}}
+    private static final String GROQ_URL="https://api.groq.com/openai/v1/chat/completions";
+    private static final String GROQ_MODEL="llama-3.1-8b-instant";
+    // Only small regular files in the selected local project's private directory.
+    private org.json.JSONObject readAiConfig(File file)throws Exception{
+        java.nio.file.Path p=file.toPath();
+        if(!Files.exists(p,LinkOption.NOFOLLOW_LINKS))return null;
+        if(!Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)||Files.size(p)>16384)throw new IOException("Konfigurasi provider tidak valid");
+        return new org.json.JSONObject(new String(Files.readAllBytes(p),StandardCharsets.UTF_8));
+    }
+    private void saveAiConfig(File root,org.json.JSONObject config)throws Exception{
+        java.nio.file.Path target=new File(root,"providers.local.json").toPath();
+        if(Files.exists(target,LinkOption.NOFOLLOW_LINKS)&&!Files.isRegularFile(target,LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Konfigurasi provider tidak aman");
+        byte[] bytes=(config.toString(2)+"\n").getBytes(StandardCharsets.UTF_8);
+        if(bytes.length>16384)throw new IOException("Konfigurasi terlalu besar");
+        File temp=File.createTempFile(".provider-",".tmp",root);
+        try{
+            android.system.Os.chmod(temp.getAbsolutePath(),0600);
+            try(FileOutputStream out=new FileOutputStream(temp)){out.write(bytes);out.getFD().sync();}
+            Files.move(temp.toPath(),target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        }finally{if(temp.exists())temp.delete();}
+    }
+    private void openLocalAiSettings(){
+        if(loading||storageBusy||RunnerService.busy()){toast("Stop bot dulu");return;}
+        if(panelMode!=null&&panelMode.locked()){toast("Putuskan koneksi Panel sebelum mengatur proyek lokal");return;}
+        final String name=selected();
+        if(name==null){toast("Pilih proyek VYORA dulu");return;}
+        try{
+            final File root=selectedRoot();
+            org.json.JSONObject pkg=new org.json.JSONObject(new String(Files.readAllBytes(new File(root,"package.json").toPath()),StandardCharsets.UTF_8));
+            if(!"vyora-core".equals(pkg.optString("name"))||!pkg.optString("version").startsWith("13.")){toast("Pengaturan ini khusus VYORA Core V13");return;}
+            org.json.JSONObject local=readAiConfig(new File(root,"providers.local.json"));
+            org.json.JSONObject seed=local==null?readAiConfig(new File(root,"providers.seed.private.json")):null;
+            org.json.JSONObject current=local!=null?local:seed;
+            org.json.JSONObject ai=current==null?null:current.optJSONObject("ai");
+            boolean isGroq=ai!=null&&GROQ_URL.equals(ai.optString("url"));
+            boolean hasLocalKey=local!=null&&isGroq&&!ai.optString("apiKey").isEmpty();
+            LinearLayout form=column();form.setPadding(dp(20),dp(6),dp(20),dp(8));
+            add(form,text("Proyek: "+name,13,FG),-2);
+            add(form,text("Provider: Groq (endpoint resmi tetap).",12,MUTED),-2);
+            CheckBox enable=new CheckBox(this);enable.setText("Aktifkan AI");enable.setTextColor(FG);enable.setChecked(ai==null||ai.optBoolean("enabled",false));add(form,enable,-2);
+            add(form,text("Model",12,FG),-2);
+            EditText model=input("Model Groq");model.setText(isGroq?ai.optString("model",GROQ_MODEL):GROQ_MODEL);model.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(120)});add(form,model,48);
+            space(form,8);add(form,text("API key Groq",12,FG),-2);
+            EditText key=input(hasLocalKey?"Kosong = pertahankan key lokal":"Tempel API key baru");
+            key.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            key.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+            key.setSaveEnabled(false);key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            key.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2048)});add(form,key,48);
+            add(form,text("Key lama tidak ditampilkan. Aktifkan hanya dengan key Groq milikmu. Jangan bagikan backup proyek yang berisi konfigurasi privat.",12,MUTED),-2);
+            if(ai!=null&&!isGroq)add(form,text("Simpan dengan AI aktif akan mengganti provider sebelumnya ke Groq.",12,MUTED),-2);
+            ScrollView scroll=new ScrollView(this);scroll.addView(form);
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Pengaturan Provider AI").setView(scroll).setNegativeButton("Batal",null).setPositiveButton("Simpan",null).create();
+            dialog.setOnDismissListener(d->key.getText().clear());
+            if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            dialog.show();
+            if(dialog.getWindow()!=null){dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);}
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                boolean locked=false;
+                try{
+                    if(loading||storageBusy||RunnerService.busy()||!name.equals(selected())||(panelMode!=null&&panelMode.locked())){toast("Stop bot dan pilih ulang proyek");return;}
+                    if(!RunnerService.beginMaintenance()){toast("Proses sedang aktif");return;}
+                    locked=true;
+                    File currentRoot=selectedRoot();
+                    if(!root.equals(currentRoot))throw new IOException("Proyek berubah");
+                    org.json.JSONObject fresh=readAiConfig(new File(root,"providers.local.json"));
+                    org.json.JSONObject existing=fresh==null?null:fresh.optJSONObject("ai");
+                    org.json.JSONObject next=fresh==null?new org.json.JSONObject():fresh;
+                    if(fresh==null&&seed!=null&&seed.optJSONObject("download")!=null)
+                        next.put("download",seed.optJSONObject("download"));
+                    if(enable.isChecked()){
+                        String m=model.getText().toString().trim(),k=key.getText().toString().trim();
+                        if(!m.matches("[A-Za-z0-9._:/-]{1,120}")){toast("Nama model tidak valid");return;}
+                        if(k.isEmpty()&&existing!=null&&GROQ_URL.equals(existing.optString("url")))k=existing.optString("apiKey");
+                        if(!k.matches("gsk_[A-Za-z0-9_-]{12,2044}")){toast("Masukkan API key Groq yang valid (gsk_...)");return;}
+                        org.json.JSONObject updated=new org.json.JSONObject();
+                        updated.put("enabled",true);updated.put("name","Groq");updated.put("url",GROQ_URL);updated.put("model",m);updated.put("apiKey",k);
+                        next.put("ai",updated);
+                    }else{
+                        org.json.JSONObject disabled=existing==null?new org.json.JSONObject():existing;
+                        disabled.put("enabled",false);next.put("ai",disabled);
+                    }
+                    saveAiConfig(root,next);key.getText().clear();dialog.dismiss();
+                    toast("Konfigurasi AI tersimpan. Start bot lalu jalankan .providercheck.");
+                }catch(Exception e){toast("Konfigurasi tidak tersimpan. Periksa file provider atau ruang penyimpanan.");}
+                finally{if(locked)RunnerService.endMaintenance();}
+            });
+        }catch(Exception e){toast("Konfigurasi provider tidak dapat dibaca. Periksa proyek dan file JSON.");}
+    }
+
 }
 
 
