@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main, 'fix/panel-power-0171', 'fix/owner-ai-0176']
+    branches: [main, 'fix/panel-power-0171', 'fix/owner-ai-0176', 'fix/owner-git-0177']
 jobs:
   build:
     # Ubuntu 26.04 ships GCC 15, which breaks Node 22's V8 build.
@@ -203,6 +203,18 @@ jobs:
             app/src/main/jniLibs/arm64-v8a/libffprobe_exec.so
             app/src/main/assets/licenses/media
           key: ${{ steps.media.outputs.cache-primary-key }}
+      - name: Build Android Git and HTTPS transport
+        timeout-minutes: 35
+        run: |
+          sdkmanager 'ndk;27.3.13750724'
+          sudo mkdir -p /system/bin
+          sudo ln -sf /bin/sh /system/bin/sh
+          bash scripts/build-git-android.sh "$ANDROID_HOME/ndk/27.3.13750724"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VYORA-git-corresponding-source
+          path: runner-git-source/
+          if-no-files-found: error
       - run: gradle --no-daemon assembleDebug
       - name: Verify APK security and signing
         run: |
@@ -213,18 +225,19 @@ jobs:
             echo "::error::APK must not be debuggable"
             exit 1
           fi
-          grep -q "versionName='0.17.6'" "$RUNNER_TEMP/vyora-badging.txt"
+          grep -q "versionName='0.17.7'" "$RUNNER_TEMP/vyora-badging.txt"
       - name: Verify media runtime inside APK
         run: |
           python3 - <<'PY'
           import zipfile, struct
           with zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as apk:
-              for name in ('ffmpeg','ffprobe'):
+              for name in ('ffmpeg','ffprobe','git','git_remote_http'):
                   data=apk.read('lib/arm64-v8a/lib'+name+'_exec.so')
                   assert data[:4] == b'\x7fELF' and data[4] == 2 and data[5] == 1
                   assert struct.unpack_from('<H',data,18)[0] == 183, 'not ARM64'
                   assert b'/system/bin/linker64' in data, 'not an Android PIE executable'
               assert 'assets/licenses/media/SOURCE.txt' in apk.namelist()
+              assert 'assets/licenses/git/SOURCE.txt' in apk.namelist()
               assert b'libopenh264' in apk.read('lib/arm64-v8a/libffmpeg_exec.so'), 'OpenH264 encoder missing'
               assert not any('vyora_intro' in n for n in apk.namelist())
           PY
@@ -261,7 +274,7 @@ jobs:
           if-no-files-found: error
 
       - name: Sign and pin owner APK (test branch)
-        if: github.ref == 'refs/heads/fix/owner-ai-0176'
+        if: github.ref == 'refs/heads/fix/owner-git-0177'
         env:
           VYORA_OWNER_SIGNING: ${{ secrets.VYORA_OWNER_SIGNING }}
           VYORA_OWNER_CERT_SHA256: ${{ vars.VYORA_OWNER_CERT_SHA256 }}
@@ -272,7 +285,7 @@ jobs:
           test "$(grep "^package:" "$RUNNER_TEMP/vyora-owner-badging.txt")" = "$(grep "^package:" "$RUNNER_TEMP/vyora-badging.txt")"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/vyora-owner-badging.txt"; then exit 1; fi
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/fix/owner-ai-0176'
+        if: github.ref == 'refs/heads/fix/owner-git-0177'
         with:
           name: VYORA-Runner-owner-signed
           path: ${{ runner.temp }}/VYORA-Runner-owner.apk
