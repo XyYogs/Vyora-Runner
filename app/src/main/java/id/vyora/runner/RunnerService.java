@@ -100,8 +100,60 @@ public final class RunnerService extends Service {
                 append("[Runner] "+tool+" tidak tersedia.\n");
             }
         }
+        prepareGit(base,bin);
         ensureNpm(base);
         return bin;
+    }
+    private void prepareGit(File base, File bin) throws Exception {
+        File git=new File(getApplicationInfo().nativeLibraryDir,"libgit_exec.so");
+        File http=new File(getApplicationInfo().nativeLibraryDir,"libgit_remote_http_exec.so");
+        if(!git.isFile()||!git.canExecute()||!http.isFile()||!http.canExecute())
+            throw new IOException("Runtime Git ARM64 tidak lengkap. Instal APK Runner yang lengkap.");
+        link(git,new File(bin,"git"));
+        link(http,new File(bin,"git-remote-http"));
+        link(http,new File(bin,"git-remote-https"));
+        File templates=new File(base,"git-templates");
+        if(!templates.isDirectory()&&!templates.mkdirs())throw new IOException("Git templates tidak tersedia");
+        // Trust Android system CA roots only, never disable TLS validation.
+        java.security.KeyStore roots=java.security.KeyStore.getInstance("AndroidCAStore");
+        roots.load(null);
+        File pem=new File(base,"git-ca.pem");
+        File tmp=File.createTempFile("git-ca-",".pem",base);
+        int count=0;
+        try {
+            try(Writer writer=new OutputStreamWriter(new FileOutputStream(tmp),StandardCharsets.US_ASCII)){
+                Enumeration<String> aliases=roots.aliases();
+                while(aliases.hasMoreElements()){
+                    String alias=aliases.nextElement();
+                    if(!alias.startsWith("system:"))continue;
+                    java.security.cert.Certificate cert=roots.getCertificate(alias);
+                    if(cert==null)continue;
+                    writer.write("-----BEGIN CERTIFICATE-----\n");
+                    writer.write(java.util.Base64.getMimeEncoder(64,new byte[]{10}).encodeToString(cert.getEncoded()));
+                    writer.write("\n-----END CERTIFICATE-----\n");
+                    count++;
+                }
+            }
+            if(count==0)throw new IOException("Android system CA tidak tersedia");
+            java.nio.file.Files.move(tmp.toPath(),pem.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }finally{tmp.delete();}
+        append("[Runner] Git ARM64 + HTTPS siap (CA sistem: "+count+").\n");
+    }
+    private static void configureGit(Map<String,String> env, File bin) {
+        File base=bin.getParentFile();
+        env.put("npm_config_git",new File(bin,"git").getAbsolutePath());
+        env.put("GIT_EXEC_PATH",bin.getAbsolutePath());
+        env.put("GIT_SSL_CAINFO",new File(base,"git-ca.pem").getAbsolutePath());
+        env.put("GIT_TEMPLATE_DIR",new File(base,"git-templates").getAbsolutePath());
+        env.put("GIT_TERMINAL_PROMPT","0");
+        env.put("GIT_CONFIG_NOSYSTEM","1");
+        // Public GitHub dependencies commonly use SSH URLs; npm can use HTTPS instead.
+        String[] urls={"ssh://git@github.com/","git@github.com:","git://github.com/"};
+        env.put("GIT_CONFIG_COUNT",Integer.toString(urls.length));
+        for(int i=0;i<urls.length;i++){
+            env.put("GIT_CONFIG_KEY_"+i,"url.https://github.com/.insteadOf");
+            env.put("GIT_CONFIG_VALUE_"+i,urls[i]);
+        }
     }
     private static void link(File src,File dest) throws Exception {
         if(dest.exists()||java.nio.file.Files.isSymbolicLink(dest.toPath()))dest.delete();
@@ -200,6 +252,7 @@ public final class RunnerService extends Service {
             Map<String,String> env=pb.environment();
             env.put("PATH",bin.getAbsolutePath()+":"+getApplicationInfo().nativeLibraryDir+":/system/bin:/system/xbin");
             env.put("LD_LIBRARY_PATH",getApplicationInfo().nativeLibraryDir);
+            configureGit(env,bin);
             for(String tool:new String[]{"ffmpeg","ffprobe"}){
                 File executable=new File(getApplicationInfo().nativeLibraryDir,"lib"+tool+"_exec.so");
                 if(executable.isFile()&&executable.canExecute())env.put(tool.toUpperCase(java.util.Locale.ROOT)+"_PATH",executable.getAbsolutePath());
