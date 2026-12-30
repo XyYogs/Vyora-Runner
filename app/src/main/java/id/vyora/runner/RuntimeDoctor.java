@@ -34,6 +34,9 @@ final class RuntimeDoctor {
             File f=new File(c.getApplicationInfo().nativeLibraryDir,"lib"+tool+"_exec.so");
             out.append(tool).append(": ").append(probe(c,f,"-version")).append('\n');
         }
+        out.append("Git ARM64: ").append(probe(c,new File(c.getApplicationInfo().nativeLibraryDir,"libgit_exec.so"),"--version")).append('\n');
+        File gitHttp=new File(c.getApplicationInfo().nativeLibraryDir,"libgit_remote_http_exec.so");
+        out.append("Git HTTPS helper: ").append(gitHttp.isFile()&&gitHttp.canExecute()?"terpaket (koneksi belum diuji)":"tidak tersedia").append('\n');
         out.append("npm bundle SHA-256: ").append(verifyBundle(c)).append('\n');
         out.append("npm terpasang: ").append(RunnerService.npm(c).isFile()?probe(c,RunnerService.node(c),RunnerService.npm(c).getAbsolutePath(),"--version"):"belum diekstrak (normal sebelum penggunaan pertama)").append('\n');
         StatFs fs=new StatFs(c.getFilesDir().getAbsolutePath());
