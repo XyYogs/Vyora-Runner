@@ -50,7 +50,7 @@ JOBS=4
   make -j"$JOBS" git git-remote-http CC="$CC" AR="$AR" RANLIB="$RANLIB" \
     CFLAGS="-O2 -fPIE" LDFLAGS="-pie" \
     SHELL_PATH=/system/bin/sh NO_GETTEXT=1 NO_ICONV=1 NO_EXPAT=1 \
-    NO_PERL=1 NO_PYTHON=1 NO_TCLTK=1 NO_NSEC=1 NO_OPENSSL=1 \
+    NO_PERL=1 NO_PYTHON=1 NO_TCLTK=1 NO_NSEC=1 NO_OPENSSL=1 NO_PTHREADS=1 \
     CSPRNG_METHOD=arc4random \
     CURL_CONFIG="$PREFIX/bin/curl-config" CURL_CFLAGS="-I$PREFIX/include" \
     CURL_LDFLAGS="$PREFIX/lib/libcurl.a $PREFIX/lib/libssl.a $PREFIX/lib/libcrypto.a -lz -ldl" \
